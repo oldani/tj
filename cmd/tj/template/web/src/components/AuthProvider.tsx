@@ -1,5 +1,5 @@
 import { createContext, createSignal, onSettled, useContext, type ParentComponent } from "solid-js";
-import { logout as apiLogout, me, type User } from "../api/auth";
+import { logout as apiLogout, me, type User } from "@/api/auth";
 
 type Auth = {
   user: () => User | null | undefined;

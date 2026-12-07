@@ -1,3 +1,4 @@
+import { fileURLToPath, URL } from "node:url";
 import { constants } from "node:zlib";
 import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
@@ -7,6 +8,11 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   root: "web",
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./web/src", import.meta.url)),
+    },
+  },
   // Turnkey client mode: no index.html and no mount file — the plugin generates
   // the entries around src/App.tsx (wrapped in src/Document.tsx) and `vite build`
   // prerenders the shell into a purely static web/dist/client, which Go embeds.

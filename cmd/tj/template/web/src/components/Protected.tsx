@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from "@solidjs/router";
 import { createEffect, Show, type ParentComponent } from "solid-js";
-import { useAuth } from "./AuthProvider";
+import { useAuth } from "@/components/AuthProvider";
 
 export const Protected: ParentComponent = (props) => {
   const auth = useAuth();

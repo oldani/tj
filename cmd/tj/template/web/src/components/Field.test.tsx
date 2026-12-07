@@ -2,7 +2,7 @@ import { render } from "@solidjs/testing-library";
 import { captureArtifact, expectNoDiagnostics } from "@solidjs/diagnostics";
 import { createSignal, flush } from "solid-js";
 import { describe, expect, test } from "vitest";
-import { Field } from "./Field";
+import { Field } from "@/components/Field";
 
 describe("<Field />", () => {
   test("shows and clears an error", async () => {

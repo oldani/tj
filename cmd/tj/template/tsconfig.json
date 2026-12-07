@@ -10,6 +10,9 @@
     "verbatimModuleSyntax": true,
     "module": "ESNext",
     "moduleResolution": "bundler",
+    "paths": {
+      "@/*": ["./web/src/*"]
+    },
     "noEmit": true,
 
     "strict": true,

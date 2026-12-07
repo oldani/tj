@@ -1,6 +1,6 @@
 import type { RouteDefinition } from "@solidjs/router";
 import { httpStatus } from "@solidjs/web";
-import { paths } from "../router";
+import { paths } from "@/router";
 
 // The catch-all route. httpStatus() is a no-op in the browser and takes
 // effect when SSR is enabled.

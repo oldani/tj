@@ -1,8 +1,8 @@
 import { Loading } from "solid-js";
-import { AuthProvider } from "./components/AuthProvider";
-import { Layout } from "./components/Layout";
-import { Router } from "./router";
-import "./App.css";
+import { AuthProvider } from "@/components/AuthProvider";
+import { Layout } from "@/components/Layout";
+import { Router } from "@/router";
+import "@/App.css";
 
 export default function App() {
   return (

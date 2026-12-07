@@ -1,9 +1,9 @@
 import { useNavigate } from "@solidjs/router";
 import { createSignal, Show } from "solid-js";
-import { ApiError } from "../api/api";
-import { register } from "../api/auth";
-import { useAuth } from "../components/AuthProvider";
-import { Field } from "../components/Field";
+import { ApiError } from "@/api/api";
+import { register } from "@/api/auth";
+import { useAuth } from "@/components/AuthProvider";
+import { Field } from "@/components/Field";
 
 export default function Register() {
   const auth = useAuth();
