@@ -8,6 +8,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   root: "web",
+  optimizeDeps: { exclude: ["@ui-sdk/core"] },
   resolve: {
     alias: {
       "@": fileURLToPath(new URL("./web/src", import.meta.url)),
