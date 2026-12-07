@@ -10,9 +10,6 @@ import (
 	"github.com/go-playground/validator/v10"
 )
 
-// Message templates use :attribute (the humanized field) and :param (the rule
-// parameter). Rules whose wording depends on the field type have a "string",
-// "numeric" and "array" variant.
 var (
 	messagesMu sync.RWMutex
 	messages   = map[string]string{
@@ -74,7 +71,7 @@ func init() {
 	if !ok {
 		return
 	}
-	// Report fields by their JSON (or form) name.
+
 	v.RegisterTagNameFunc(func(f reflect.StructField) string {
 		for _, tag := range []string{"json", "form"} {
 			name, _, _ := strings.Cut(f.Tag.Get(tag), ",")
@@ -89,8 +86,6 @@ func init() {
 	})
 }
 
-// RegisterRule adds a custom validation rule usable in `binding` tags, with
-// its message (see [RegisterMessage]).
 func RegisterRule(tag string, fn validator.Func, message string) error {
 	v, ok := binding.Validator.Engine().(*validator.Validate)
 	if !ok {
@@ -103,9 +98,6 @@ func RegisterRule(tag string, fn validator.Func, message string) error {
 	return nil
 }
 
-// RegisterMessage sets the message for a rule, replacing tj's. The template
-// may use :attribute and :param. For rules worded by type, register
-// "<tag>.string", "<tag>.numeric" and "<tag>.array".
 func RegisterMessage(tag, message string) {
 	messagesMu.Lock()
 	messages[tag] = message
@@ -143,8 +135,6 @@ func kindOf(k reflect.Kind) string {
 	return ""
 }
 
-// attribute humanizes a field path for messages: passwordConfirmation →
-// "password confirmation". Nested paths keep their dots: author.name.
 func attribute(field string) string {
 	if strings.Contains(field, ".") {
 		return field
@@ -152,8 +142,6 @@ func attribute(field string) string {
 	return humanize(field)
 }
 
-// humanizeParam turns Go field names in a rule parameter (eqfield=Password,
-// required_with=FirstName LastName) into words.
 func humanizeParam(p string) string {
 	parts := strings.Fields(p)
 	for i, s := range parts {

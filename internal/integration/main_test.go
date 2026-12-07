@@ -1,6 +1,3 @@
-// Package integration_test runs tj's packages against a real Postgres (via
-// tjtest and testcontainers) with a small app defined here. The schema is
-// the one `tj new` scaffolds.
 package integration_test
 
 import (
@@ -196,5 +193,4 @@ func routes(r *Router) {
 	authed.POST("/me/touch", func(*gin.Context) Response { return NoContent() })
 }
 
-// ctx is a helper for tests that call library functions directly.
 func ctx(t *tjtest.T) context.Context { return t.Ctx }

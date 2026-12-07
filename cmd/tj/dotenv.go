@@ -9,8 +9,6 @@ import (
 	"strings"
 )
 
-// loadDotenv sets variables from a .env file. Variables already in the
-// environment win. A missing file is not an error.
 func loadDotenv(name string) error {
 	f, err := os.Open(name)
 	if errors.Is(err, os.ErrNotExist) {
@@ -32,8 +30,6 @@ func loadDotenv(name string) error {
 	return nil
 }
 
-// parseDotenv reads KEY=VALUE lines. Values may be "double quoted" (with \n,
-// \" and \\ escapes) or 'single quoted' (literal); unquoted values end at " #".
 func parseDotenv(r io.Reader) (map[string]string, error) {
 	vars := map[string]string{}
 	sc := bufio.NewScanner(r)

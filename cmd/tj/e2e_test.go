@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// TestE2E scaffolds a project with the local checkout and runs it through
-// tj lint, tj fmt (must be a no-op), go test and tj build. It needs Docker,
-// npm and network access, and is skipped with -short.
 func TestE2E(t *testing.T) {
 	if testing.Short() {
 		t.Skip("e2e: skipped with -short")
@@ -87,9 +84,6 @@ func runIn(t *testing.T, dir string, env []string, name string, args ...string) 
 	return strings.TrimSpace(string(out))
 }
 
-// smokeServe starts the built binary, waits for it to answer /health and
-// stops it with SIGINT, expecting a clean exit. The database is unreachable
-// (pgx connects lazily), so /health reports 503.
 func smokeServe(t *testing.T, bin string) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

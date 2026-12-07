@@ -1,6 +1,3 @@
-// Fetch wrapper for the Go API. Failed requests throw ApiError; a 401 sends
-// the browser to /login?next=<current path>.
-
 export type ValidationErrors = Record<string, string[]>;
 
 export class ApiError extends Error {
@@ -14,7 +11,6 @@ export class ApiError extends Error {
     this.errors = errors;
   }
 
-  /** The first message for a field (JSON path, e.g. "author.name"). */
   field(name: string): string | undefined {
     return this.errors[name]?.[0];
   }
@@ -22,10 +18,8 @@ export class ApiError extends Error {
 
 export type RequestOptions = {
   method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
-  /** Sent as JSON, or as is when FormData (multipart). */
   body?: unknown;
   signal?: AbortSignal;
-  /** Set to false to handle 401 yourself instead of redirecting to /login. */
   redirectOn401?: boolean;
 };
 

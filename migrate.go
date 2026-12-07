@@ -17,7 +17,6 @@ import (
 	"github.com/pressly/goose/v3"
 )
 
-// MigrationsDir is where `migrate create` writes new migrations.
 const MigrationsDir = "db/migrations"
 
 func (i *Instance) migrator() (*goose.Provider, *sql.DB, error) {
@@ -33,7 +32,6 @@ func (i *Instance) migrator() (*goose.Provider, *sql.DB, error) {
 	return p, db, nil
 }
 
-// MigrateUp applies all pending migrations.
 func (i *Instance) MigrateUp(ctx context.Context, out io.Writer) error {
 	p, db, err := i.migrator()
 	if err != nil {
@@ -50,7 +48,6 @@ func (i *Instance) MigrateUp(ctx context.Context, out io.Writer) error {
 	return err
 }
 
-// MigrateDown rolls back the latest migration.
 func (i *Instance) MigrateDown(ctx context.Context, out io.Writer) error {
 	p, db, err := i.migrator()
 	if err != nil {
@@ -68,7 +65,6 @@ func (i *Instance) MigrateDown(ctx context.Context, out io.Writer) error {
 	return err
 }
 
-// MigrateStatus prints every migration and whether it is applied.
 func (i *Instance) MigrateStatus(ctx context.Context, out io.Writer) error {
 	p, db, err := i.migrator()
 	if err != nil {
@@ -93,7 +89,6 @@ func (i *Instance) MigrateStatus(ctx context.Context, out io.Writer) error {
 
 var migrationName = regexp.MustCompile(`[^a-z0-9]+`)
 
-// createMigration writes an empty SQL migration to db/migrations.
 func createMigration(name string, out io.Writer) error {
 	slug := strings.Trim(migrationName.ReplaceAllString(strings.ToLower(name), "_"), "_")
 	if slug == "" {

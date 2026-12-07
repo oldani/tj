@@ -22,8 +22,6 @@ import (
 
 func init() { gin.SetMode(gin.ReleaseMode) }
 
-// Handler builds the HTTP handler: middleware, /health, /api routes and the
-// SPA. Every request context carries the instance's settings, pool and disk.
 func (i *Instance) Handler() (http.Handler, error) {
 	s := i.Settings
 	e := gin.New()
@@ -59,8 +57,6 @@ func (i *Instance) Handler() (http.Handler, error) {
 
 	maxUpload := s.MaxUploadSize + multipartOverhead
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Cap multipart bodies before anything parses them (c.FormFile,
-		// Bind), chunked or not, so oversized uploads are never spooled.
 		if ctype, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ctype == "multipart/form-data" {
 			r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
 		}
@@ -68,11 +64,8 @@ func (i *Instance) Handler() (http.Handler, error) {
 	}), nil
 }
 
-// multipartOverhead is room for form fields and part headers on top of
-// MaxUploadSize.
 const multipartOverhead = 1 << 20
 
-// allowedHosts returns the Host patterns to accept, or nil to accept any.
 func (i *Instance) allowedHosts() []string {
 	s := i.Settings
 	if s.Mode == ModeTest || slices.Contains(s.AllowedHosts, "*") {
@@ -104,9 +97,6 @@ func signedFile(c *gin.Context) {
 	api.File(key).Render(c)
 }
 
-// Middleware, in order: recover → access log → trusted hosts → security
-// headers → CORS → CSRF.
-
 func recoverer(c *gin.Context) {
 	defer func() {
 		p := recover()
@@ -125,8 +115,6 @@ func recoverer(c *gin.Context) {
 	c.Next()
 }
 
-// trustedHosts rejects requests whose Host is not allowed. A pattern starting
-// with a dot matches the domain and its subdomains. nil allows any host.
 func trustedHosts(allowed []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if allowed == nil || c.Request.URL.Path == "/health" || hostAllowed(c.Request.Host, allowed) {
@@ -170,7 +158,6 @@ func securityHeaders(s *Settings) gin.HandlerFunc {
 	}
 }
 
-// cors allows listed origins, with credentials. Off when the list is empty.
 func cors(origins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
@@ -199,12 +186,8 @@ func cors(origins []string) gin.HandlerFunc {
 	}
 }
 
-// csrfCheck guards unsafe requests that a browser could send with cookies:
-// the body must be JSON or multipart, and the request must come from the same
-// origin (or a CORS origin). It applies whether or not a session cookie is
-// present, so cross-site requests can't establish a session either (login
-// CSRF). Bearer-token requests are not affected: browsers can't attach that
-// header cross-origin without a CORS preflight.
+// Runs without a session cookie too, to block login CSRF. Bearer requests are
+// exempt: browsers can't send that header cross-origin without a preflight.
 func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range trusted {
@@ -240,10 +223,6 @@ func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
 	}, nil
 }
 
-// serve runs the HTTP server until ctx is canceled, then drains in-flight
-// requests and closes the pool. With TLS_DOMAINS it serves HTTPS on :443 with
-// Let's Encrypt certificates and ACME challenges plus redirects on :80; both
-// servers use the configured timeouts and shutdown deadline.
 func (i *Instance) serve(ctx context.Context) error {
 	s := i.Settings
 	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 && !s.TLS() {
@@ -276,7 +255,7 @@ func (i *Instance) serve(ctx context.Context) error {
 		}
 		https := newServer(":443", h)
 		https.TLSConfig = m.TLSConfig()
-		// :80 answers ACME HTTP-01 challenges and redirects everything else.
+
 		servers = append(servers, https, newServer(":80", m.HTTPHandler(nil)))
 		log.Info("listening", "https", ":443", "http", ":80", "domains", s.TLSDomains, "version", version)
 	} else {
@@ -286,8 +265,6 @@ func (i *Instance) serve(ctx context.Context) error {
 	return runServers(ctx, servers, s.ShutdownTimeout, log)
 }
 
-// runServers binds every server first (so a busy port fails at once), serves
-// until ctx is canceled or one fails, then shuts all down within timeout.
 func runServers(ctx context.Context, servers []*http.Server, timeout time.Duration, log *slog.Logger) error {
 	var lc net.ListenConfig
 	listeners := make([]net.Listener, 0, len(servers))

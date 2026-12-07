@@ -1,11 +1,3 @@
-// Command tj creates and runs tj projects.
-//
-//	tj new <module> [--api-only]   scaffold a project
-//	tj dev                         Postgres + Go (live reload) + Vite
-//	tj build                       frontend + bin/<name>
-//	tj lint                        golangci-lint, oxlint, tsc --noEmit
-//	tj fmt                         gofumpt (golangci-lint fmt), oxfmt
-//	tj <anything else>             go run . <anything else>, with .env loaded
 package main
 
 import (
@@ -63,7 +55,7 @@ func run(args []string) error {
 		fmt.Println("tj", cliVersion())
 		return nil
 	case "version":
-		// `tj version` inside a project is the app's version command.
+
 		if !fileExists("go.mod") {
 			fmt.Println("tj", cliVersion())
 			return nil
@@ -72,7 +64,6 @@ func run(args []string) error {
 	return forward(args)
 }
 
-// cliVersion is the module version tj was installed at, e.g. v0.3.1.
 func cliVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
 		return bi.Main.Version
@@ -80,7 +71,6 @@ func cliVersion() string {
 	return "(devel)"
 }
 
-// forward runs `go run . <args>` with .env loaded.
 func forward(args []string) error {
 	if !fileExists("go.mod") {
 		return fmt.Errorf("unknown command %q (and no go.mod here to forward it to)", args[0])
@@ -91,7 +81,6 @@ func forward(args []string) error {
 	return runCmd("go", append([]string{"run", "."}, args...)...)
 }
 
-// runCmd runs a command attached to the terminal.
 func runCmd(name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

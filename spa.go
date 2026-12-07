@@ -16,9 +16,6 @@ import (
 	"github.com/oldani/tj/api"
 )
 
-// spa serves the built frontend from memory. ETags are content hashes
-// computed at boot; precompressed .br/.gz siblings are served when the client
-// accepts them.
 type spa struct {
 	files map[string]*asset
 }
@@ -26,11 +23,12 @@ type spa struct {
 type asset struct {
 	ctype     string
 	immutable bool
-	variants  []variant // identity first
+	identity  variant
+	encoded   []variant
 }
 
 type variant struct {
-	encoding string // "", "br" or "gzip"
+	encoding string
 	data     []byte
 	etag     string
 }
@@ -58,11 +56,11 @@ func newSPA(fsys fs.FS) (*spa, error) {
 		a := &asset{
 			ctype:     ctype,
 			immutable: strings.HasPrefix(name, "assets/"),
-			variants:  []variant{{data: data, etag: etag(data, "")}},
+			identity:  variant{data: data, etag: etag(data, "")},
 		}
 		for _, enc := range []struct{ ext, name string }{{".br", "br"}, {".gz", "gzip"}} {
 			if b, err := fs.ReadFile(fsys, name+enc.ext); err == nil {
-				a.variants = append(a.variants, variant{encoding: enc.name, data: b, etag: etag(b, enc.name)})
+				a.encoded = append(a.encoded, variant{encoding: enc.name, data: b, etag: etag(b, enc.name)})
 			}
 		}
 		s.files[name] = a
@@ -106,11 +104,11 @@ func (s *spa) serve(c *gin.Context) {
 }
 
 func (a *asset) serve(c *gin.Context) {
-	v := a.variants[0]
-	if len(a.variants) > 1 {
+	v := a.identity
+	if len(a.encoded) > 0 {
 		c.Header("Vary", "Accept-Encoding")
 		accepted := acceptedEncodings(c.GetHeader("Accept-Encoding"))
-		for _, alt := range a.variants[1:] {
+		for _, alt := range a.encoded {
 			if accepted[alt.encoding] {
 				v = alt
 				break
@@ -131,7 +129,6 @@ func (a *asset) serve(c *gin.Context) {
 	http.ServeContent(c.Writer, c.Request, "", time.Time{}, bytes.NewReader(v.data))
 }
 
-// acceptedEncodings parses Accept-Encoding, honoring q=0.
 func acceptedEncodings(header string) map[string]bool {
 	out := map[string]bool{}
 	for part := range strings.SplitSeq(header, ",") {

@@ -8,7 +8,6 @@ import (
 	"github.com/oldani/tj/pg"
 )
 
-// User is returned as is by the API; PasswordHash never leaves the server.
 type User struct {
 	ID           uuid.UUID `json:"id"`
 	Name         string    `json:"name"`
@@ -18,12 +17,10 @@ type User struct {
 	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
-// FindUser returns the user with id, or pg.ErrNoRows.
 func FindUser(c context.Context, id uuid.UUID) (User, error) {
 	return pg.Get[User](c, `SELECT * FROM users WHERE id = $1`, id)
 }
 
-// CreateUser inserts a user. The email must be normalized (auth.NormalizeEmail).
 func CreateUser(c context.Context, name, email, passwordHash string) (User, error) {
 	return pg.Get[User](c, `
 		INSERT INTO users (name, email, password_hash)
@@ -32,8 +29,6 @@ func CreateUser(c context.Context, name, email, passwordHash string) (User, erro
 		pg.NamedArgs{"name": name, "email": email, "passwordHash": passwordHash})
 }
 
-// FindOrCreateUser returns the ID of the user with email, creating the user
-// (with no usable password) when there is none.
 func FindOrCreateUser(c context.Context, email string) (id uuid.UUID, created bool, err error) {
 	type row struct {
 		ID      uuid.UUID

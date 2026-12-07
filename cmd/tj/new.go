@@ -19,15 +19,14 @@ import (
 //go:embed all:template
 var templates embed.FS
 
-// Paths left out of --api-only projects.
 var spaOnly = []string{"web", "package.json.tmpl", "vite.config.ts", "tsconfig.json", ".oxlintrc.json", ".oxfmtrc.json"}
 
 type project struct {
 	Module    string
-	Name      string // binary name: last segment of the module path
+	Name      string
 	DBName    string
 	TJVersion string
-	Replace   string // local tj checkout (TJ_REPLACE), for developing tj itself
+	Replace   string
 	APIOnly   bool
 }
 
@@ -115,8 +114,6 @@ Done. Next:
 	return nil
 }
 
-// render writes the embedded templates into dir. Files ending in .tmpl are
-// executed with [[ ]] delimiters; everything else is copied as is.
 func render(dir string, p project) error {
 	return fs.WalkDir(templates, "template", func(name string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -172,12 +169,11 @@ func outputName(rel string) string {
 	rel = strings.TrimSuffix(rel, ".tmpl")
 	dir, base := path.Split(rel)
 	if strings.HasPrefix(base, "_") {
-		base = "." + base[1:] // _gitignore → .gitignore
+		base = "." + base[1:]
 	}
 	return dir + base
 }
 
-// writeEnv copies .env.example to .env with a fresh SECRET_KEY.
 func writeEnv(dir string) error {
 	example, err := os.ReadFile(filepath.Join(dir, ".env.example"))
 	if err != nil {

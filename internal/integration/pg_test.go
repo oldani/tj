@@ -63,7 +63,7 @@ func TestPgQueries(t *testing.T) {
 			t.Fatal(err)
 		}
 		seen = append(seen, u.Email)
-		break // early exit must close the rows
+		break
 	}
 	if len(seen) != 1 {
 		t.Fatalf("rows = %v", seen)
@@ -109,7 +109,7 @@ func TestPgTx(t *testing.T) {
 		if err := insert(c, "c@example.com"); err != nil {
 			return err
 		}
-		// A failed nested transaction rolls back to its savepoint only.
+
 		_ = pg.Tx(c, func(c context.Context) error {
 			_ = insert(c, "d@example.com")
 			return errBoom

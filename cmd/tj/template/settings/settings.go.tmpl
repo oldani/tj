@@ -1,5 +1,3 @@
-// Package settings holds the app's settings: tj's (from the environment)
-// plus the app's own.
 package settings
 
 import (
@@ -9,16 +7,12 @@ import (
 	"github.com/oldani/tj"
 )
 
-// Settings are built once at boot and carried on every request.
 type Settings struct {
 	tj.Settings
 
-	// AppName is an example app setting; add your own below.
 	AppName string
 }
 
-// New builds the settings. tj.Env("X") marks X as required; tj.EnvOr("X",
-// def) is optional. Missing variables are reported together at boot.
 func New(mode tj.Mode) Settings {
 	s := Settings{
 		Settings: tj.Defaults(),
@@ -30,5 +24,4 @@ func New(mode tj.Mode) Settings {
 	return s
 }
 
-// Get returns the settings from a request or command context.
 func Get(c context.Context) *Settings { return tj.SettingsOf[Settings](c) }

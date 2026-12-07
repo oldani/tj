@@ -12,9 +12,6 @@ import (
 	"[[.Module]]/settings"
 )
 [[if not .APIOnly]]
-// dist is the built frontend (tj build). Only .gitkeep is committed, so a
-// fresh clone compiles and serves a "frontend not built" page.
-//
 //go:embed all:web/dist
 var dist embed.FS
 [[end]]

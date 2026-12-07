@@ -5,7 +5,6 @@ import { login } from "../api/auth";
 import { useAuth } from "../components/AuthProvider";
 import { Field } from "../components/Field";
 
-/** Only same-site paths: never redirect to another origin after login. */
 export function safeNext(next: unknown): string {
   return typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? next : "/";
 }

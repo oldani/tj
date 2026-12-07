@@ -17,33 +17,26 @@ import (
 	"github.com/oldani/tj/storage"
 )
 
-// Response is what a [Handler] returns.
 type Response interface {
 	Render(c *gin.Context)
 }
 
-// ResponseFunc adapts a function to [Response].
 type ResponseFunc func(c *gin.Context)
 
 func (f ResponseFunc) Render(c *gin.Context) { f(c) }
 
-// JSON responds with v encoded as JSON. Nil slices encode as [].
 func JSON(status int, v any) Response {
 	return ResponseFunc(func(c *gin.Context) { writeJSON(c, status, v) })
 }
 
-// OK responds 200 with v.
 func OK(v any) Response { return JSON(http.StatusOK, v) }
 
-// Created responds 201 with v.
 func Created(v any) Response { return JSON(http.StatusCreated, v) }
 
-// NoContent responds 204.
 func NoContent() Response {
 	return ResponseFunc(func(c *gin.Context) { c.Status(http.StatusNoContent) })
 }
 
-// Abort responds with status and {"message": msg}. The message defaults to the status text.
 func Abort(status int, msg ...string) Response {
 	m := http.StatusText(status)
 	if len(msg) > 0 {
@@ -52,13 +45,10 @@ func Abort(status int, msg ...string) Response {
 	return JSON(status, message{m})
 }
 
-// Fail responds 422 with validation errors.
 func Fail(errs Errors) Response {
 	return JSON(http.StatusUnprocessableEntity, errs.body(nil))
 }
 
-// Error maps err to a response: no rows → 404, unique violation → 409, an
-// upload over the limit → 413. Anything else is logged and answered with 500.
 func Error(err error) Response {
 	return ResponseFunc(func(c *gin.Context) {
 		var tooLarge *http.MaxBytesError
@@ -82,10 +72,8 @@ func Error(err error) Response {
 	})
 }
 
-// File responds with the stored file at key, inline.
 func File(key string) Response { return Download(key, "") }
 
-// Download responds with the stored file at key as an attachment named name.
 func Download(key, name string) Response {
 	return ResponseFunc(func(c *gin.Context) {
 		if err := storage.Serve(c.Writer, c.Request, key, name); err != nil {
@@ -94,16 +82,12 @@ func Download(key, name string) Response {
 	})
 }
 
-// Log returns the request's logger.
 func Log(c context.Context) *slog.Logger { return core.Logger(c) }
 
 type message struct {
 	Message string `json:"message"`
 }
 
-// writeJSON encodes v before committing the status, so an unencodable value
-// becomes a 500 instead of an empty success. Stream from a raw handler
-// (return nil) when the body should not be buffered.
 func writeJSON(c *gin.Context, status int, v any) {
 	data, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
@@ -118,10 +102,8 @@ func writeJSON(c *gin.Context, status int, v any) {
 	}
 }
 
-// Errors are validation errors keyed by JSON path (author.name, items.0.qty).
 type Errors map[string][]string
 
-// Add appends a message for field.
 func (e Errors) Add(field, msg string) { e[field] = append(e[field], msg) }
 
 type failBody struct {
@@ -129,8 +111,6 @@ type failBody struct {
 	Errors  map[string][]string `json:"errors"`
 }
 
-// body builds the 422 body. order lists fields in the order they were found;
-// fields missing from it come after, alphabetically.
 func (e Errors) body(order []string) failBody {
 	total := 0
 	for _, msgs := range e {

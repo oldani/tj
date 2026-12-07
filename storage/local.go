@@ -19,11 +19,8 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-// SignedPath is where tj serves signed local-disk URLs.
 const SignedPath = "/_tj/files/"
 
-// local stores files under a directory. All access goes through os.Root, so
-// keys can never escape it.
 type local struct {
 	root *os.Root
 	key  []byte
@@ -108,8 +105,6 @@ func (l *local) sign(key, exp string) string {
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-// VerifyURL checks a signed local URL's key, expires and signature. It
-// reports false for other drivers.
 func VerifyURL(ctx context.Context, key, expires, signature string) bool {
 	l, ok := From(ctx).(*local)
 	if !ok {

@@ -81,9 +81,6 @@ func TestUploadTooLarge(t *testing.T) {
 	tt.Client.Post("/api/upload", tjtest.Form().File("file", "big.txt", []byte("more than four bytes"))).
 		AssertStatus(http.StatusRequestEntityTooLarge)
 
-	// The body is capped before multipart parsing, chunked or not: a 64 MiB
-	// upload is cut off after MaxUploadSize plus the form envelope, never
-	// spooled.
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 	var written atomic.Int64

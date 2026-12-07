@@ -12,8 +12,6 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-// newLogger returns JSON logs in serve, colored text in dev and only
-// warnings and errors in tests.
 func newLogger(mode Mode, level slog.Level) *slog.Logger {
 	switch mode {
 	case ModeDev:
@@ -29,7 +27,6 @@ func textLogger(w io.Writer, level slog.Level, color bool) *slog.Logger {
 	return slog.New(tint.NewTextHandler(w, &tint.Options{Level: level, TimeFormat: time.TimeOnly, NoColor: !color}))
 }
 
-// accessLog writes one line per request. /health is not logged.
 func accessLog(c *gin.Context) {
 	if c.Request.URL.Path == "/health" {
 		c.Next()

@@ -8,7 +8,6 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-// Mode is how the binary runs: dev (`tj dev`), serve, or test (tjtest).
 type Mode = core.Mode
 
 const (
@@ -17,18 +16,12 @@ const (
 	ModeTest  = core.ModeTest
 )
 
-// Settings are tj's settings; embed them in the app's settings struct.
-// Secrets and per-deployment values come from the environment, behavior is
-// set in code.
 type Settings = core.Settings
 
-// S3Settings configure the S3-compatible storage driver.
 type S3Settings = core.S3
 
-// DefaultCSP is the Content-Security-Policy sent with every response.
 const DefaultCSP = "default-src 'self'; frame-ancestors 'none'"
 
-// Defaults returns tj's settings, reading tj's environment variables.
 func Defaults() Settings {
 	return Settings{
 		SecretKey:      Env("SECRET_KEY"),
@@ -62,9 +55,6 @@ func Defaults() Settings {
 	}
 }
 
-// Env returns a required environment variable. Missing variables are
-// reported together when the app boots.
 func Env(name string) string { return core.Env(name) }
 
-// EnvOr returns an optional environment variable, or def when unset.
 func EnvOr(name, def string) string { return core.EnvOr(name, def) }

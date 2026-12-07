@@ -1,5 +1,3 @@
-// Package commands holds the app's CLI commands, registered in main.go and
-// run with `tj <command>`.
 package commands
 
 import (
@@ -19,10 +17,6 @@ import (
 	"[[.Module]]/db"
 )
 
-// SetPassword is `users:set-password <email>`: it sets a user's password,
-// creating the user if needed, and ends all of the user's sessions and
-// refresh tokens in the same transaction. The password is read from the terminal (or
-// the first line of stdin).
 func SetPassword() *cli.Command {
 	return &cli.Command{
 		Name:      "users:set-password",

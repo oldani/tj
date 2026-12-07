@@ -14,8 +14,6 @@ import (
 	"time"
 )
 
-// cmdDev starts the database, the Go server under air and Vite, with
-// prefixed output. Ctrl-C stops everything; a second Ctrl-C kills it.
 func cmdDev() error {
 	if err := loadDotenv(".env"); err != nil {
 		return err
@@ -48,21 +46,14 @@ func cmdDev() error {
 	return supervise(procs)
 }
 
-// shutdownGrace is how long children get to exit after the first signal
-// before their process groups are killed.
 const shutdownGrace = 10 * time.Second
 
-// supervise starts procs, each in its own process group, and runs until all
-// have exited. The first signal, the first child to exit, or a failed start
-// begins one shutdown path: signal every group, wait for the leaders, kill
-// the groups after shutdownGrace (or a second signal), and finally kill the
-// groups once more to reap descendants that outlived their leader.
 func supervise(procs []*proc) error {
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
-	var mu sync.Mutex // serializes output lines
+	var mu sync.Mutex
 	exited := make(chan *proc, len(procs))
 	var started []*proc
 	var first error
@@ -82,7 +73,7 @@ func supervise(procs []*proc) error {
 
 	signalAll := func(s syscall.Signal) {
 		for _, p := range started {
-			_ = syscall.Kill(-p.pgid, s) // ESRCH once the whole group is gone
+			_ = syscall.Kill(-p.pgid, s)
 		}
 	}
 	var force <-chan time.Time
@@ -107,7 +98,7 @@ func supervise(procs []*proc) error {
 		case p := <-exited:
 			running--
 			if !stopping {
-				// One process died on its own: take the others down too.
+
 				if p.err != nil {
 					first = fmt.Errorf("%s exited: %w", p.name, p.err)
 				}
@@ -124,13 +115,12 @@ func supervise(procs []*proc) error {
 type proc struct {
 	name, color string
 	cmd         *exec.Cmd
-	pgid        int            // set by start; read only by the supervisor
-	err         error          // set before the proc is sent on exited
-	done        sync.WaitGroup // output copied
+	pgid        int
+	err         error
+	done        sync.WaitGroup
 }
 
 func (p *proc) start(mu *sync.Mutex) error {
-	// Own process group: we decide when children get signals.
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Env = append(os.Environ(), "FORCE_COLOR=1")
 	stdout, err := p.cmd.StdoutPipe()
@@ -144,7 +134,7 @@ func (p *proc) start(mu *sync.Mutex) error {
 	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", p.name, err)
 	}
-	p.pgid = p.cmd.Process.Pid // Setpgid: the group ID is the leader's PID
+	p.pgid = p.cmd.Process.Pid // With Setpgid the group ID is the leader's PID.
 	prefix := fmt.Sprintf("%s%-4s│\033[0m ", p.color, p.name)
 	for _, r := range []io.Reader{stdout, stderr} {
 		p.done.Go(func() {
@@ -165,8 +155,6 @@ func hasFrontend() bool {
 	return err == nil
 }
 
-// restoreGitkeep puts back web/dist/.gitkeep, which Vite's emptyOutDir
-// removes, so the embed directive keeps compiling on a fresh clone.
 func restoreGitkeep() {
 	if !hasFrontend() {
 		return

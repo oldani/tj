@@ -10,11 +10,8 @@ import (
 	"github.com/oldani/tj/pg"
 )
 
-// certCache keeps Let's Encrypt state in the tls_certs table, so every
-// instance of the app shares certificates.
 type certCache struct{ inst *Instance }
 
-// ctx adds the pool to autocert's context.
 func (c certCache) ctx(ctx context.Context) context.Context { return c.inst.Attach(ctx) }
 
 func (c certCache) Get(ctx context.Context, key string) ([]byte, error) {

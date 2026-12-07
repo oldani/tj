@@ -14,7 +14,6 @@ linters:
         rules:
           json: camel
     staticcheck:
-      # Handlers dot-import tj's api package.
       dot-import-whitelist:
         - github.com/oldani/tj/api
   exclusions:

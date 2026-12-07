@@ -10,8 +10,6 @@ import (
 	"golang.org/x/term"
 )
 
-// Command returns the app's command line: serve (default), migrate, version
-// and the app's own commands.
 func (a *App) Command() *cli.Command {
 	cmds := []*cli.Command{
 		{
@@ -75,7 +73,6 @@ func (a *App) serveAction(mode Mode) cli.ActionFunc {
 	}
 }
 
-// withInstance boots the app for a command, with text logs on stderr.
 func (a *App) withInstance(fn func(ctx context.Context, i *Instance, cmd *cli.Command) error) cli.ActionFunc {
 	return func(ctx context.Context, cmd *cli.Command) error {
 		i, err := a.Boot(ctx, ModeServe, nil)
@@ -89,9 +86,6 @@ func (a *App) withInstance(fn func(ctx context.Context, i *Instance, cmd *cli.Co
 	}
 }
 
-// bootActions returns a copy of c (and its subcommands) whose actions
-// receive a booted context. The app's registered commands are left as they
-// are, so building the command line twice doesn't wrap actions twice.
 func (a *App) bootActions(c *cli.Command) *cli.Command {
 	clone := *c
 	if act := c.Action; act != nil {

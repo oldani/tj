@@ -2,7 +2,6 @@ import { createContext, createSignal, onSettled, useContext, type ParentComponen
 import { logout as apiLogout, me, type User } from "../api/auth";
 
 type Auth = {
-  /** The signed-in user; null when signed out, undefined while loading. */
   user: () => User | null | undefined;
   setUser: (user: User | null) => void;
   logout: () => Promise<void>;
@@ -10,7 +9,6 @@ type Auth = {
 
 const AuthContext = createContext<Auth>();
 
-/** Loads the current user (/api/auth/me) once on boot. */
 export const AuthProvider: ParentComponent = (props) => {
   const [user, setUser] = createSignal<User | null | undefined>(undefined);
 

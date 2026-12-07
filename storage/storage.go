@@ -1,8 +1,3 @@
-// Package storage stores files by key on local disk or an S3-compatible bucket.
-// The disk is chosen by the STORAGE setting and travels on the context.
-//
-//	if err := storage.PutFile(c, "avatars/"+id.String(), fh); err != nil { … }
-//	return api.File("avatars/" + id.String())
 package storage
 
 import (
@@ -21,15 +16,13 @@ import (
 )
 
 var (
-	// ErrNotFound is returned when a key does not exist.
 	ErrNotFound = errors.New("storage: not found")
-	// ErrTooLarge is returned by PutFile when the upload exceeds MaxUploadSize.
+
 	ErrTooLarge = errors.New("storage: file too large")
-	// ErrInvalidKey is returned for keys that are not clean relative paths.
+
 	ErrInvalidKey = errors.New("storage: invalid key")
 )
 
-// Disk is a storage driver.
 type Disk interface {
 	Put(ctx context.Context, key string, r io.Reader) error
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
@@ -38,7 +31,6 @@ type Disk interface {
 	URL(ctx context.Context, key string, ttl time.Duration) (string, error)
 }
 
-// Open returns the disk configured by the settings.
 func Open(ctx context.Context, s *core.Settings) (Disk, error) {
 	switch s.Storage {
 	case "", "local":
@@ -50,7 +42,6 @@ func Open(ctx context.Context, s *core.Settings) (Disk, error) {
 	}
 }
 
-// From returns the disk on the context.
 func From(ctx context.Context) Disk {
 	d, _ := core.Disk(ctx).(Disk)
 	if d == nil {
@@ -59,7 +50,6 @@ func From(ctx context.Context) Disk {
 	return d
 }
 
-// Put stores r under key, replacing any existing file.
 func Put(ctx context.Context, key string, r io.Reader) error {
 	if err := checkKey(key); err != nil {
 		return err
@@ -67,7 +57,6 @@ func Put(ctx context.Context, key string, r io.Reader) error {
 	return From(ctx).Put(ctx, key, r)
 }
 
-// PutFile stores an uploaded file under key, enforcing MaxUploadSize.
 func PutFile(ctx context.Context, key string, fh *multipart.FileHeader) error {
 	if fh.Size > core.From(ctx).MaxUploadSize {
 		return ErrTooLarge
@@ -80,7 +69,6 @@ func PutFile(ctx context.Context, key string, fh *multipart.FileHeader) error {
 	return Put(ctx, key, f)
 }
 
-// Get opens the file at key. The caller closes it.
 func Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	if err := checkKey(key); err != nil {
 		return nil, err
@@ -88,7 +76,6 @@ func Get(ctx context.Context, key string) (io.ReadCloser, error) {
 	return From(ctx).Get(ctx, key)
 }
 
-// Delete removes key. Deleting a missing key is not an error.
 func Delete(ctx context.Context, key string) error {
 	if err := checkKey(key); err != nil {
 		return err
@@ -96,7 +83,6 @@ func Delete(ctx context.Context, key string) error {
 	return From(ctx).Delete(ctx, key)
 }
 
-// Exists reports whether key exists.
 func Exists(ctx context.Context, key string) (bool, error) {
 	if err := checkKey(key); err != nil {
 		return false, err
@@ -104,7 +90,6 @@ func Exists(ctx context.Context, key string) (bool, error) {
 	return From(ctx).Exists(ctx, key)
 }
 
-// URL returns a temporary URL for key, valid for ttl.
 func URL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	if err := checkKey(key); err != nil {
 		return "", err
@@ -112,8 +97,6 @@ func URL(ctx context.Context, key string, ttl time.Duration) (string, error) {
 	return From(ctx).URL(ctx, key, ttl)
 }
 
-// Serve writes the file at key to w. With a non-empty name it is sent as a
-// download. It returns ErrNotFound before writing anything if key is missing.
 func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 	rc, err := Get(r.Context(), key)
 	if err != nil {
@@ -133,7 +116,7 @@ func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 		ctype = "application/octet-stream"
 	}
 	h.Set("Content-Type", ctype)
-	// Stored files are user content: never let them run as part of the app.
+	// Uploaded HTML or SVG must not run scripts on the app origin.
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 

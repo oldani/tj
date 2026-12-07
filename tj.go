@@ -1,14 +1,3 @@
-// Package tj is a small, opinionated framework for Go APIs: Gin, pgx and
-// Postgres, with an optional Solid frontend served by the same binary.
-//
-//	func main() {
-//		tj.New(settings.New).
-//			Migrations(db.Migrations).
-//			Routes(routes.API).
-//			Commands(commands.All()...).
-//			Frontend(dist).
-//			Run()
-//	}
 package tj
 
 import (
@@ -33,11 +22,9 @@ import (
 	"github.com/oldani/tj/storage"
 )
 
-// version is the app's version, set at build time by `tj build`:
-// -ldflags "-X github.com/oldani/tj.version=v1.2.3".
+// Set by `tj build` with -ldflags "-X github.com/oldani/tj.version=...".
 var version = "dev"
 
-// App is a tj application: settings, routes, commands, migrations and frontend.
 type App struct {
 	name       string
 	settings   func(Mode) core.Provider
@@ -47,11 +34,6 @@ type App struct {
 	frontend   fs.FS
 }
 
-// New creates an app from its settings constructor:
-//
-//	func New(mode tj.Mode) Settings {
-//		return Settings{Settings: tj.Defaults()}
-//	}
 func New[S any, P interface {
 	*S
 	core.Provider
@@ -65,8 +47,6 @@ func New[S any, P interface {
 	}
 }
 
-// SettingsOf returns the app's settings from a request or command context.
-// Apps wrap it as settings.Get.
 func SettingsOf[S any](ctx context.Context) *S {
 	s, ok := any(core.AppSettings(ctx)).(*S)
 	if !ok {
@@ -75,41 +55,32 @@ func SettingsOf[S any](ctx context.Context) *S {
 	return s
 }
 
-// Routes registers routes under /api.
 func (a *App) Routes(fn func(r *api.Router)) *App {
 	a.routes = append(a.routes, fn)
 	return a
 }
 
-// Commands adds CLI commands. Their actions receive a context carrying the
-// settings, database pool and storage, like a request.
 func (a *App) Commands(cmds ...*cli.Command) *App {
 	a.commands = append(a.commands, cmds...)
 	return a
 }
 
-// Migrations sets the goose SQL migrations. A "migrations" directory inside
-// fsys is used when present, so `//go:embed migrations/*.sql` works as is.
 func (a *App) Migrations(fsys fs.FS) *App {
 	a.migrations = subIfExists(fsys, "migrations")
 	return a
 }
 
-// Frontend sets the built SPA. A "web/dist" directory inside fsys is used
-// when present, so `//go:embed all:web/dist` works as is.
 func (a *App) Frontend(fsys fs.FS) *App {
 	a.frontend = subIfExists(fsys, "web/dist")
 	return a
 }
 
-// Name is the binary name: the last segment of the module path.
 func (a *App) Name() string { return a.name }
 
-// Run parses the command line and runs the command (serve by default).
 func (a *App) Run() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// After the first signal, restore default handling: a second Ctrl-C exits at once.
+	// Restoring default signal handling makes a second Ctrl-C exit at once.
 	go func() { <-ctx.Done(); stop() }()
 	if err := a.Command().Run(ctx, os.Args); err != nil {
 		var envErr *EnvError
@@ -122,22 +93,17 @@ func (a *App) Run() {
 	}
 }
 
-// Instance is a booted app: resolved settings, an open pool, the storage
-// disk and a logger, all carried by Ctx.
 type Instance struct {
 	app      *App
 	Settings *Settings
 	Pool     *pgxpool.Pool
 	Disk     storage.Disk
 	Logger   *slog.Logger
-	// Ctx carries the settings, pool, disk and logger.
+
 	Ctx  context.Context
 	user core.Provider
 }
 
-// Boot resolves settings for mode, applies configure (may be nil) and opens
-// the pool and storage. Missing or invalid environment variables are
-// reported together as an *EnvError.
 func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
 	var app core.Provider
 	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
@@ -149,7 +115,7 @@ func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*
 	if configure != nil {
 		configure(s)
 	}
-	// Validate the final settings, whatever set them.
+
 	if len(s.SecretKey) < 32 {
 		invalid = append(invalid, "SECRET_KEY: must be at least 32 characters")
 	}
@@ -175,7 +141,6 @@ func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*
 	return inst, nil
 }
 
-// Attach adds the instance's settings, pool, disk and logger to ctx.
 func (i *Instance) Attach(ctx context.Context) context.Context {
 	ctx = core.WithSettings(ctx, i.user)
 	ctx = core.WithPool(ctx, i.Pool)
@@ -183,10 +148,8 @@ func (i *Instance) Attach(ctx context.Context) context.Context {
 	return core.WithLogger(ctx, i.Logger)
 }
 
-// Close releases the pool.
 func (i *Instance) Close() { i.Pool.Close() }
 
-// EnvError lists every missing or invalid environment variable.
 type EnvError struct {
 	Missing []string
 	Invalid []string
@@ -211,7 +174,6 @@ func binaryName() string {
 	return path.Base(os.Args[0])
 }
 
-// tjVersion is the version of the tj module the app was built with.
 func tjVersion() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		if bi.Main.Path == "github.com/oldani/tj" {

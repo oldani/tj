@@ -19,18 +19,6 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-// Bind decodes the request body into in and validates it with the `binding`
-// struct tags. It returns nil on success, or the error response to return:
-//
-//	var in CreatePost
-//	if res := Bind(c, &in); res != nil {
-//		return res
-//	}
-//
-// JSON bodies (Content-Type: application/json) are decoded with
-// encoding/json/v2 and limited to MaxBodySize. Multipart and URL-encoded
-// forms use gin's form binding (`form` tags). Any other media type is
-// answered with 415.
 func Bind(c *gin.Context, in any) Response {
 	ctype, _, _ := mime.ParseMediaType(c.ContentType())
 	switch {
@@ -58,16 +46,6 @@ func Bind(c *gin.Context, in any) Response {
 	return nil
 }
 
-// FormFile returns an uploaded file, or the error response to return: 422
-// when the field is missing, 413 when the request exceeds MaxUploadSize.
-// tj caps multipart bodies at MaxUploadSize before any parsing, so an
-// oversized upload is rejected without being buffered.
-//
-//	fh, res := FormFile(c, "avatar")
-//	if res != nil {
-//		return res
-//	}
-//	if err := storage.PutFile(c, key, fh); err != nil { … }
 func FormFile(c *gin.Context, field string) (*multipart.FileHeader, Response) {
 	fh, err := c.FormFile(field)
 	var tooLarge *http.MaxBytesError
@@ -134,7 +112,6 @@ func bindError(err error) Response {
 	return Abort(http.StatusBadRequest, "The request body could not be read.")
 }
 
-// pointerPath turns /items/0/qty into items.0.qty.
 func pointerPath(p jsontext.Pointer) string {
 	s := strings.TrimPrefix(string(p), "/")
 	if s == "" {
@@ -147,7 +124,6 @@ func pointerPath(p jsontext.Pointer) string {
 	return strings.Join(parts, ".")
 }
 
-// fieldPath turns the validator namespace Input.items[0].qty into items.0.qty.
 func fieldPath(ns string) string {
 	if i := strings.IndexByte(ns, '.'); i >= 0 {
 		ns = ns[i+1:]
@@ -163,7 +139,7 @@ func typeName(t reflect.Type) string {
 		t = t.Elem()
 	}
 	if reflect.PointerTo(t).Implements(textUnmarshaler) {
-		return "" // uuid.UUID, time.Time, …: "is invalid" reads better
+		return ""
 	}
 	switch t.Kind() {
 	case reflect.String:

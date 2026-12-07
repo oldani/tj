@@ -28,5 +28,4 @@ WORKDIR /home/nonroot
 COPY --from=build /out/[[.Name]] /usr/local/bin/[[.Name]]
 USER nonroot:nonroot
 EXPOSE 8080
-# serve is the default command; run `[[.Name]] migrate up` as a separate deploy step.
 ENTRYPOINT ["/usr/local/bin/[[.Name]]"]

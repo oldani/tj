@@ -50,7 +50,6 @@ func TestSessionExpiryAndSliding(t *testing.T) {
 	id := tt.CreateUser("ada@example.com", "correct horse")
 	tt.Client.LoginAs(id)
 
-	// An old session slides forward when used.
 	tt.Exec(`UPDATE sessions SET expires_at = now() + interval '1 hour' WHERE user_id = $1`, id)
 	tt.Client.Get("/api/me").AssertStatus(http.StatusOK)
 	if left := tjtest.Get[float64](tt, `SELECT extract(epoch FROM expires_at - now()) FROM sessions WHERE user_id = $1`, id); left < (719 * time.Hour).Seconds() {
@@ -88,7 +87,7 @@ func TestTokens(t *testing.T) {
 	bearer := tt.NewClient()
 	bearer.Header.Set("Authorization", "Bearer "+first.AccessToken)
 	bearer.Get("/api/me").AssertStatus(http.StatusOK)
-	// Bearer requests skip the CSRF checks.
+
 	bearer.Header.Set("Origin", "https://evil.example")
 	bearer.Post("/api/me/touch", []byte("x")).AssertStatus(http.StatusNoContent)
 
@@ -96,8 +95,6 @@ func TestTokens(t *testing.T) {
 	bad.Header.Set("Authorization", "Bearer "+first.AccessToken+"x")
 	bad.Get("/api/me").AssertStatus(http.StatusUnauthorized)
 
-	// Rotation: the new refresh token works, the old one is now a reuse that
-	// revokes the whole chain.
 	var second auth.Tokens
 	tt.Client.Post("/api/refresh", map[string]string{"refreshToken": first.RefreshToken}).
 		AssertStatus(http.StatusOK).JSON(&second)
@@ -147,7 +144,7 @@ func TestCSRF(t *testing.T) {
 	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
 
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusNoContent)
-	tt.Client.Post("/api/me/touch", []byte("a=b")).AssertStatus(http.StatusUnsupportedMediaType) // no JSON content type
+	tt.Client.Post("/api/me/touch", []byte("a=b")).AssertStatus(http.StatusUnsupportedMediaType)
 
 	tt.Client.Header.Set("Origin", "https://evil.example")
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusForbidden)
@@ -158,8 +155,6 @@ func TestCSRF(t *testing.T) {
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusForbidden)
 }
 
-// Requests that establish a session are guarded too (login CSRF): no cookie
-// is needed for the checks to apply.
 func TestLoginCSRF(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
@@ -190,8 +185,6 @@ func TestLoginCSRF(t *testing.T) {
 	same.Post("/api/login", creds).AssertStatus(http.StatusNoContent)
 }
 
-// Rotation of a successor racing with reuse of its predecessor must never
-// leave a live token in the chain.
 func TestRefreshReuseRace(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
@@ -207,7 +200,7 @@ func TestRefreshReuseRace(t *testing.T) {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
-		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), first.RefreshToken) }) // reuse
+		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), first.RefreshToken) })
 		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), second.RefreshToken) })
 		wg.Wait()
 
@@ -241,7 +234,6 @@ func TestSetPasswordEndsSessions(t *testing.T) {
 		t.Fatalf("new password: %v", err)
 	}
 
-	// A failure leaves both the password and the sessions untouched.
 	tt.Client.LoginAs(id)
 	if err := auth.SetPassword(ctx(tt), id, strings.Repeat("x", 73)); err == nil {
 		t.Fatal("73-byte password accepted")
@@ -269,7 +261,6 @@ func TestCORS(t *testing.T) {
 		t.Fatal("unlisted origin allowed")
 	}
 
-	// A listed origin may send cookie-authenticated writes.
 	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
 	tt.Client.Header.Set("Origin", "https://app.example")
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusNoContent)

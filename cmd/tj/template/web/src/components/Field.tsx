@@ -8,7 +8,6 @@ type FieldProps = {
   error?: string;
 };
 
-/** A labelled input with its validation message. */
 export const Field: Component<FieldProps> = (props) => (
   <label class="block">
     <span class="mb-1 block text-sm font-medium">{props.label}</span>

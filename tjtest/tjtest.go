@@ -1,24 +1,3 @@
-// Package tjtest runs black-box HTTP tests against a tj app and a real
-// Postgres.
-//
-//	func TestMain(m *testing.M) { tjtest.Main(m, newApp) }
-//
-//	func newApp() *tj.App {
-//		return tj.New(settings.New).Migrations(db.Migrations).Routes(routes.API)
-//	}
-//
-//	func TestMe(t *testing.T) {
-//		t.Parallel()
-//		tt := tjtest.New(t)
-//		id := tt.CreateUser("ada@example.com", "secret-password")
-//		tt.Client.LoginAs(id)
-//		res := tt.Client.Get("/api/auth/me")
-//		res.AssertStatus(http.StatusOK)
-//	}
-//
-// Main starts postgres:19 with testcontainers and migrates a template
-// database once; New clones it for each test (CREATE DATABASE … TEMPLATE), so
-// tests are isolated and can run in parallel.
 package tjtest
 
 import (
@@ -45,20 +24,17 @@ import (
 	"github.com/oldani/tj/pg"
 )
 
-// Image is the Postgres image tests run against.
 const Image = "postgres:19"
 
 const templateDB = "tj_template"
 
 var env struct {
 	build func() *tj.App
-	admin *pgxpool.Pool // connected to the "postgres" database
-	dsn   *url.URL      // server DSN; Path is replaced per database
+	admin *pgxpool.Pool
+	dsn   *url.URL
 	clone sync.Mutex
 }
 
-// Main starts Postgres, migrates the template database with the app's
-// migrations, runs the tests and stops Postgres. Call it from TestMain.
 func Main(m *testing.M, build func() *tj.App) {
 	os.Exit(run(m, build))
 }
@@ -82,8 +58,6 @@ func run(m *testing.M, build func() *tj.App) int {
 	return m.Run()
 }
 
-// StartPostgres starts a throwaway Postgres container and returns the DSN of
-// its "postgres" database and a function that stops it.
 func StartPostgres(ctx context.Context) (string, func(), error) {
 	if !testing.Verbose() {
 		tclog.SetDefault(tclog.NewNoopLogger())
@@ -142,22 +116,18 @@ func dbURL(name string) string {
 	return u.String()
 }
 
-// T is a test with its own database and a running app.
 type T struct {
 	*testing.T
-	// Ctx carries the app's settings, pool and storage, like a request; use
-	// it to call the app's db functions directly.
+
 	Ctx context.Context
-	// App is the booted app instance.
+
 	App *tj.Instance
-	// URL is the test server's base URL.
+
 	URL string
-	// Client talks to the test server and keeps cookies.
+
 	Client *Client
 }
 
-// New clones the template database and starts the app against it. Optional
-// configure functions adjust the settings (CORS origins, TTLs, …) for this test.
 func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	t.Helper()
 	if env.build == nil {
@@ -200,15 +170,13 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 		inst.Close()
 	})
 
-	// localhost, not 127.0.0.1: cookie jars treat it as secure, like browsers.
+	// Cookie jars, like browsers, send Secure cookies over plain HTTP only to localhost.
 	base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
 	tt := &T{T: t, Ctx: inst.Ctx, App: inst, URL: base}
 	tt.Client = tt.NewClient()
 	return tt
 }
 
-// CreateUser inserts a user with a hashed password and returns its ID.
-// It only sets the schema-contract columns: id, email and password_hash.
 func (t *T) CreateUser(email, password string) uuid.UUID {
 	t.Helper()
 	hash, err := auth.Hash(password)
@@ -223,7 +191,6 @@ func (t *T) CreateUser(email, password string) uuid.UUID {
 	return id
 }
 
-// Exec runs SQL against the test database, failing the test on error.
 func (t *T) Exec(sql string, args ...any) int64 {
 	t.Helper()
 	n, err := pg.Exec(t.Ctx, sql, args...)
@@ -233,7 +200,6 @@ func (t *T) Exec(sql string, args ...any) int64 {
 	return n
 }
 
-// Get runs a query returning one row, failing the test on error.
 func Get[R any](t *T, sql string, args ...any) R {
 	t.Helper()
 	v, err := pg.Get[R](t.Ctx, sql, args...)

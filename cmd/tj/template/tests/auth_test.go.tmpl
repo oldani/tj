@@ -28,7 +28,6 @@ func TestTokenFlow(t *testing.T) {
 
 	tt.Client.Post("/api/auth/refresh", map[string]string{"refreshToken": tokens.RefreshToken}).
 		AssertStatus(http.StatusOK)
-	// A refresh token is single use.
 	tt.Client.Post("/api/auth/refresh", map[string]string{"refreshToken": tokens.RefreshToken}).
 		AssertStatus(http.StatusUnauthorized)
 }

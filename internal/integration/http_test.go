@@ -116,7 +116,7 @@ func TestBindDecodeErrors(t *testing.T) {
 func TestBindRequiresJSON(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
-	// A bearer client skips the CSRF checks, so this reaches Bind.
+
 	c := tt.NewClient().WithToken(tt.CreateUser("ada@example.com", "correct horse"))
 	c.Header.Set("Content-Type", "text/plain")
 	c.Post("/api/posts", []byte(`{"title":"Hi","author":{"name":"Ada"}}`)).
@@ -156,7 +156,6 @@ func TestSPA(t *testing.T) {
 		return c.Get(path)
 	}
 
-	// HTML navigations get index.html.
 	res := get("/settings/profile", "Accept", "text/html,application/xhtml+xml")
 	res.AssertStatus(http.StatusOK)
 	if !strings.Contains(string(res.Body), "<title>app</title>") || res.Header.Get("Cache-Control") != "no-cache" {
@@ -165,12 +164,10 @@ func TestSPA(t *testing.T) {
 	etag := res.Header.Get("ETag")
 	get("/settings/profile", "Accept", "text/html", "If-None-Match", etag).AssertStatus(http.StatusNotModified)
 
-	// Not HTML, or with an extension: a real 404.
 	get("/settings/profile", "Accept", "application/json").AssertStatus(http.StatusNotFound)
 	get("/missing.png", "Accept", "text/html").AssertStatus(http.StatusNotFound)
 	get("/.gitkeep").AssertStatus(http.StatusNotFound)
 
-	// Hashed assets are immutable and precompressed.
 	res = get("/assets/app-123.js", "Accept-Encoding", "gzip, br")
 	if string(res.Body) != "brotli-bytes" || res.Header.Get("Content-Encoding") != "br" ||
 		res.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
@@ -185,7 +182,6 @@ func TestSPA(t *testing.T) {
 		t.Fatalf("identity asset: %q", res.Body)
 	}
 
-	// Public files are revalidated.
 	if cc := get("/favicon.svg").Header.Get("Cache-Control"); cc != "no-cache" {
 		t.Fatalf("favicon Cache-Control = %q", cc)
 	}

@@ -1,9 +1,6 @@
-// Package db holds one file per table: the model struct and its queries.
 package db
 
 import "embed"
 
-// Migrations are applied with `tj migrate up`, never on boot.
-//
 //go:embed migrations/*.sql
 var Migrations embed.FS

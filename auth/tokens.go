@@ -14,15 +14,13 @@ import (
 	"github.com/oldani/tj/pg"
 )
 
-// Tokens is an access/refresh token pair.
 type Tokens struct {
 	AccessToken  string `json:"accessToken"`
 	RefreshToken string `json:"refreshToken"`
 	TokenType    string `json:"tokenType"`
-	ExpiresIn    int64  `json:"expiresIn"` // seconds until the access token expires
+	ExpiresIn    int64  `json:"expiresIn"`
 }
 
-// IssueTokens starts a new refresh-token chain for userID.
 func IssueTokens(ctx context.Context, userID uuid.UUID) (Tokens, error) {
 	family, err := uuid.NewV7()
 	if err != nil {
@@ -31,11 +29,6 @@ func IssueTokens(ctx context.Context, userID uuid.UUID) (Tokens, error) {
 	return issue(ctx, userID, family)
 }
 
-// Refresh exchanges a refresh token for a new pair. Refresh tokens are single
-// use: presenting one twice revokes its whole chain.
-//
-// Rotation, reuse handling and Revoke all hold the chain's lock, so a reuse
-// can never miss a successor minted by a concurrent rotation.
 func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	type row struct {
 		UserID    uuid.UUID
@@ -55,7 +48,7 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 			return err
 		}
 		if s.RevokedAt != nil {
-			// A rotated token came back: someone else has the chain. Kill it.
+
 			reused = true
 			return revokeFamily(ctx, family)
 		}
@@ -78,8 +71,6 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	return tokens, nil
 }
 
-// Revoke ends the refresh-token chain refreshToken belongs to. Access tokens
-// already issued stay valid until they expire (AccessTokenTTL).
 func Revoke(ctx context.Context, refreshToken string) error {
 	err := pg.Tx(ctx, func(ctx context.Context) error {
 		family, err := lockFamily(ctx, refreshToken)
@@ -89,14 +80,13 @@ func Revoke(ctx context.Context, refreshToken string) error {
 		return revokeFamily(ctx, family)
 	})
 	if errors.Is(err, ErrInvalidToken) {
-		return nil // unknown token: nothing to revoke
+		return nil
 	}
 	return err
 }
 
-// lockFamily finds the chain of a refresh token and takes a transaction-scoped
-// advisory lock on it. The family ID never changes, so every operation on a
-// chain serializes on the same lock whichever token it starts from.
+// Locks the family, not the token row: rotation and reuse of different tokens
+// in one chain must serialize, or a revocation can miss a fresh successor.
 func lockFamily(ctx context.Context, refreshToken string) (uuid.UUID, error) {
 	family, err := pg.Get[uuid.UUID](ctx, `SELECT family_id FROM sessions
 		WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))

@@ -3,7 +3,6 @@ import { lazy } from "solid-js";
 import Home from "./routes/Home";
 import NotFound from "./routes/NotFound";
 
-// Every page of the app. Links are plain <a href>; the router intercepts them.
 export const Router = createRouter({
   routes: [
     { path: "/", component: Home },

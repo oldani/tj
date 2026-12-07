@@ -1,6 +1,5 @@
 import { api } from "./api";
 
-// Written by hand to match db.User in Go.
 export type User = {
   id: string;
   name: string;

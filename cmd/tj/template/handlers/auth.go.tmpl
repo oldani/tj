@@ -1,4 +1,3 @@
-// Package handlers holds one file per feature.
 package handlers
 
 import (
@@ -17,13 +16,11 @@ import (
 	"[[.Module]]/db"
 )
 [[if .APIOnly]]
-// TokenInput exchanges credentials for tokens.
 type TokenInput struct {
 	Email    string `json:"email"    binding:"required,email"`
 	Password string `json:"password" binding:"required"`
 }
 
-// Token returns an access/refresh token pair for valid credentials.
 func Token(c *gin.Context) Response {
 	var in TokenInput
 	if res := Bind(c, &in); res != nil {
@@ -43,12 +40,10 @@ func Token(c *gin.Context) Response {
 	return OK(tokens)
 }
 
-// RefreshInput carries a refresh token.
 type RefreshInput struct {
 	RefreshToken string `json:"refreshToken" binding:"required"`
 }
 
-// Refresh rotates a refresh token.
 func Refresh(c *gin.Context) Response {
 	var in RefreshInput
 	if res := Bind(c, &in); res != nil {
@@ -64,7 +59,6 @@ func Refresh(c *gin.Context) Response {
 	return OK(tokens)
 }
 
-// Revoke ends a refresh token's chain (sign out).
 func Revoke(c *gin.Context) Response {
 	var in RefreshInput
 	if res := Bind(c, &in); res != nil {
@@ -76,14 +70,12 @@ func Revoke(c *gin.Context) Response {
 	return NoContent()
 }
 [[- else]]
-// RegisterInput creates an account.
 type RegisterInput struct {
 	Name     string `json:"name"     binding:"required,max=255"`
 	Email    string `json:"email"    binding:"required,email,max=255"`
 	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
-// Register creates a user and signs them in.
 func Register(c *gin.Context) Response {
 	var in RegisterInput
 	if res := Bind(c, &in); res != nil {
@@ -106,13 +98,11 @@ func Register(c *gin.Context) Response {
 	return Created(user)
 }
 
-// LoginInput signs in with email and password.
 type LoginInput struct {
 	Email    string `json:"email"    binding:"required,email"`
 	Password string `json:"password" binding:"required"`
 }
 
-// Login starts a cookie session.
 func Login(c *gin.Context) Response {
 	var in LoginInput
 	if res := Bind(c, &in); res != nil {
@@ -135,7 +125,6 @@ func Login(c *gin.Context) Response {
 	return OK(user)
 }
 
-// Logout ends the cookie session.
 func Logout(c *gin.Context) Response {
 	if err := auth.Logout(c); err != nil {
 		return Error(err)
@@ -143,16 +132,12 @@ func Logout(c *gin.Context) Response {
 	return NoContent()
 }
 
-// ChangePasswordInput changes the signed-in user's password.
 type ChangePasswordInput struct {
 	CurrentPassword      string `json:"currentPassword"      binding:"required"`
 	Password             string `json:"password"             binding:"required,min=8,max=72"`
 	PasswordConfirmation string `json:"passwordConfirmation" binding:"required,eqfield=Password"`
 }
 
-// ChangePassword checks the current password, then sets the new one and ends
-// every session in one transaction. Only after that commits is this browser
-// signed in again.
 func ChangePassword(c *gin.Context) Response {
 	var in ChangePasswordInput
 	if res := Bind(c, &in); res != nil {
@@ -175,7 +160,6 @@ func ChangePassword(c *gin.Context) Response {
 }
 [[- end]]
 
-// Me returns the signed-in user.
 func Me(c *gin.Context) Response {
 	user, err := db.FindUser(c, auth.UserID(c))
 	if err != nil {

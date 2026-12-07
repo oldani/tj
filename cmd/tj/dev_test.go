@@ -11,8 +11,6 @@ import (
 	"time"
 )
 
-// A child that exits takes the others down, including descendants that
-// ignore SIGINT and outlive their group leader.
 func TestSuperviseStopsAllGroups(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	// Background jobs of a non-interactive shell ignore SIGINT, so this
@@ -40,7 +38,6 @@ func TestSuperviseStopsAllGroups(t *testing.T) {
 	}
 }
 
-// A failed start stops the processes already started.
 func TestSuperviseStartFailure(t *testing.T) {
 	ok := &proc{name: "a", cmd: exec.Command("sleep", "60")}
 	missing := &proc{name: "b", cmd: exec.Command(filepath.Join(t.TempDir(), "nope"))}

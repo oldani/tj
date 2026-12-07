@@ -9,7 +9,6 @@ export default defineConfig({
   plugins: [
     solid(),
     tailwindcss(),
-    // Precompressed siblings (.gz, .br) are served by the Go binary.
     compression({
       algorithms: [
         defineAlgorithm("gzip", { level: 9 }),
@@ -28,8 +27,6 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
-    // Go serves the API (PORT from .env, loaded by tj dev). Keep the Host
-    // header so its host and origin checks pass.
     proxy: {
       "/api": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
     },

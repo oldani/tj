@@ -1,4 +1,3 @@
-// Package routes lists every route of the app. Paths are relative to /api.
 package routes
 
 import (
@@ -8,7 +7,6 @@ import (
 	"[[.Module]]/handlers"
 )
 
-// API registers the /api routes.
 func API(r *api.Router) {
 [[- if .APIOnly]]
 	r.POST("/auth/token", handlers.Token)

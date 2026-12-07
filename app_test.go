@@ -12,11 +12,8 @@ import (
 
 type testSettings struct{ Settings }
 
-// newTestApp has no frontend and a database that is never dialed (pgx
-// connects lazily).
 func newTestApp(t *testing.T) *App { return newCountingApp(t, new(int)) }
 
-// newCountingApp counts settings constructions, i.e. boots.
 func newCountingApp(t *testing.T, boots *int) *App {
 	t.Setenv("SECRET_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("DATABASE_URL", "postgres://tj@127.0.0.1:1/tj")

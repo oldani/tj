@@ -15,17 +15,14 @@ import (
 	"github.com/oldani/tj/auth"
 )
 
-// Client is an HTTP client for the test server. It keeps cookies, sends
-// bodies as JSON and fails the test on transport errors.
 type Client struct {
 	t      *T
 	http   *http.Client
 	bearer string
-	// Header is sent with every request.
+
 	Header http.Header
 }
 
-// NewClient returns a fresh client (no cookies, no token).
 func (t *T) NewClient() *Client {
 	jar, _ := cookiejar.New(nil)
 	return &Client{
@@ -35,7 +32,6 @@ func (t *T) NewClient() *Client {
 	}
 }
 
-// LoginAs starts a cookie session for userID, as auth.Login would.
 func (c *Client) LoginAs(userID uuid.UUID) *Client {
 	c.t.Helper()
 	token, err := auth.NewSession(c.t.Ctx, userID)
@@ -47,7 +43,6 @@ func (c *Client) LoginAs(userID uuid.UUID) *Client {
 	return c
 }
 
-// WithToken authenticates requests with a fresh access token for userID.
 func (c *Client) WithToken(userID uuid.UUID) *Client {
 	c.t.Helper()
 	tokens, err := auth.IssueTokens(c.t.Ctx, userID)
@@ -58,7 +53,6 @@ func (c *Client) WithToken(userID uuid.UUID) *Client {
 	return c
 }
 
-// Cookie returns the value of a cookie the client holds, or "".
 func (c *Client) Cookie(name string) string {
 	u, _ := url.Parse(c.t.URL)
 	for _, ck := range c.http.Jar.Cookies(u) {
@@ -76,8 +70,6 @@ func (c *Client) Patch(path string, body any) *Response { return c.Do(http.Metho
 
 func (c *Client) Delete(path string) *Response { return c.Do(http.MethodDelete, path, nil) }
 
-// Do sends a request. A non-nil body is encoded as JSON, unless it is a
-// []byte or io.Reader (sent as is) or a *Multipart.
 func (c *Client) Do(method, path string, body any) *Response {
 	c.t.Helper()
 	var r io.Reader
@@ -123,14 +115,12 @@ func (c *Client) Do(method, path string, body any) *Response {
 	return &Response{Response: res, Body: data, t: c.t.T}
 }
 
-// Response is a fully read response.
 type Response struct {
 	*http.Response
 	Body []byte
 	t    *testing.T
 }
 
-// AssertStatus fails the test when the status differs, printing the body.
 func (r *Response) AssertStatus(status int) *Response {
 	r.t.Helper()
 	if r.StatusCode != status {
@@ -139,7 +129,6 @@ func (r *Response) AssertStatus(status int) *Response {
 	return r
 }
 
-// JSON decodes the body into v.
 func (r *Response) JSON(v any) {
 	r.t.Helper()
 	if err := json.Unmarshal(r.Body, v); err != nil {
@@ -147,7 +136,6 @@ func (r *Response) JSON(v any) {
 	}
 }
 
-// Map decodes a JSON object body.
 func (r *Response) Map() map[string]any {
 	r.t.Helper()
 	var m map[string]any
@@ -155,7 +143,6 @@ func (r *Response) Map() map[string]any {
 	return m
 }
 
-// Multipart is a multipart/form-data body.
 type Multipart struct {
 	fields map[string]string
 	files  []file
@@ -166,13 +153,10 @@ type file struct {
 	data        []byte
 }
 
-// Form starts a multipart body.
 func Form() *Multipart { return &Multipart{fields: map[string]string{}} }
 
-// Field adds a form field.
 func (m *Multipart) Field(name, value string) *Multipart { m.fields[name] = value; return m }
 
-// File adds a file.
 func (m *Multipart) File(field, filename string, data []byte) *Multipart {
 	m.files = append(m.files, file{field, filename, data})
 	return m
