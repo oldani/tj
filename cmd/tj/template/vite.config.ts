@@ -1,13 +1,18 @@
 import { constants } from "node:zlib";
 import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
-import { defineConfig } from "vite";
+import { fileRoutes } from "filesystem-routing/vite";
 import { compression, defineAlgorithm } from "vite-plugin-compression2";
+import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   root: "web",
+  // Turnkey client mode: no index.html and no mount file — the plugin generates
+  // the entries around src/App.tsx (wrapped in src/Document.tsx) and `vite build`
+  // prerenders the shell into a purely static web/dist, which Go embeds.
   plugins: [
-    solid(),
+    solid({ start: true, extensions: [".jsx", ".tsx"], diagnostics: true }),
+    fileRoutes({ types: true }),
     tailwindcss(),
     compression({
       algorithms: [
@@ -17,12 +22,21 @@ export default defineConfig({
         }),
       ],
       threshold: 1024,
+      exclude: [/\.vite\//],
       deleteOriginalAssets: false,
     }),
+    {
+      // The Solid plugin builds into dist/client; Go embeds web/dist.
+      name: "tj:out-dir",
+      config: {
+        order: "post",
+        handler: () => ({ environments: { client: { build: { outDir: "dist" } } } }),
+      },
+    },
   ],
   build: {
-    outDir: "dist",
-    emptyOutDir: true,
+    target: "esnext",
+    assetsInlineLimit: 0,
   },
   server: {
     port: 5173,
@@ -30,5 +44,11 @@ export default defineConfig({
     proxy: {
       "/api": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
     },
+  },
+  test: {
+    environment: "jsdom",
+    globals: false,
+    setupFiles: ["./vitest-setup.ts"],
+    isolate: false,
   },
 });

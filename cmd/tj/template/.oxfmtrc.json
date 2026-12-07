@@ -1,5 +1,5 @@
 {
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "printWidth": 100,
-  "ignorePatterns": ["web/dist/**", "*.md"]
+  "ignorePatterns": ["web/dist/**", "web/file-routes.d.ts", "*.md"]
 }

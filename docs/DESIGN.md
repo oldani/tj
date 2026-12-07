@@ -10,7 +10,7 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 
 ## 2. Stack & versions
 - Backend: Gin, goose, **pgx v5 (no sqlc)**, Postgres 19.
-- Frontend: Solid 2 + `@solidjs/router` 2, Tailwind 4 (`@tailwindcss/vite`), Vite 8 (`@solidjs/vite-plugin`), TypeScript 7, oxlint + oxfmt, npm.
+- Frontend: scaffolded from `npm create solid@latest` (Solid 2, `with-tailwindcss`): Solid 2 + `@solidjs/router` 2 + `@solidjs/meta`, file routes (`filesystem-routing`), Tailwind 4 (`@tailwindcss/vite`), Vite 8 (`@solidjs/vite-plugin`, turnkey client mode), Vitest, TypeScript 7, oxlint (+ `eslint-plugin-solid` v2) + oxfmt, npm.
 - Go lint/format: golangci-lint v2 + gofumpt + tagliatelle (`json: camel`).
 - Versions: Go 1.27, Node 26, `postgres:19`, exact npm pins. Each tj release bumps to the latest stable; no back-compat.
 - Use the newest features where they fit: `os.Root`, `encoding/json/v2`, `go tool`, `t.Context`, `testing/synctest`, `sync.WaitGroup.Go`, iterators, `uuidv7()`.
@@ -37,7 +37,7 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 ## 5. Project layout
 ```
 main.go                 tj.New(settings.New), routes, commands, //go:embed all:web/dist
-go.mod  package.json  vite.config.ts  tsconfig.json  .oxlintrc.json  .oxfmtrc.json
+go.mod  package.json  vite.config.ts  tsconfig.json  oxlint.config.ts  .oxfmtrc.json  AGENTS.md
 Dockerfile  compose.yaml  .env  .env.example  .golangci.yml
 settings/settings.go    type Settings struct{ tj.Settings; …app fields }; settings.Get(c)
 routes/api.go           every route (api.Router)
@@ -46,8 +46,11 @@ commands/<cmd>.go       commands/users.go → users:set-password <email>
 db/<table>.go           model struct + query funcs (inline SQL)
 db/migrations/*.sql     initial migration: users, sessions, tls_certs
 tests/                  black-box HTTP tests
-web/src/{api,routes,components}/
-web/public/             favicon.svg, robots.txt (copied as-is by Vite)
+web/src/{App,Document}.tsx  app shell + document shell (no index.html)
+web/src/routes/         file routes: index, login, register, [...404]
+web/src/{api,components}/
+web/file-routes.d.ts    generated route types (committed)
+web/public/             favicon.ico, robots.txt (copied as-is by Vite)
 web/dist/.gitkeep       build output; only .gitkeep committed
 storage/                local storage (gitignored)
 ```
@@ -117,10 +120,11 @@ storage/                local storage (gitignored)
 - slog: JSON in `serve`, colored text in `dev`. One access line per request: method, path, status, duration, user ID.
 
 ## 13. Frontend (scaffold, copied into the project)
-- `@solidjs/router` 2 with config routes in `routes.tsx`; Solid 2 built-in async + router data helpers; no TanStack Query; no component library.
+- `@solidjs/router` 2 with file routes (`web/src/routes/`, typed `paths` from `router.ts`); Solid 2 built-in async + router data helpers; no TanStack Query; no component library.
 - `api.ts`: fetch wrapper throwing typed `ApiError` (`message` / `errors`); 401 → `/login?next=<path>`. TS types written by hand.
 - Auth: login/register pages, auth store (`/api/auth/me` on boot), `<Protected>` wrapper, logout.
 - `vite-plugin-compression2`: gzip + brotli (quality 11), threshold 1 KB, originals kept.
+- `@solidjs/vite-plugin` in client start mode prerenders the shell; a small post plugin redirects its `dist/client` output to `web/dist`.
 - Dev: Vite on `:5173` proxies `/api` → Go `:8080`, preserving `Host`.
 
 ## 14. Testing & deploy
@@ -129,4 +133,4 @@ storage/                local storage (gitignored)
 - `compose.yaml`: `postgres:19` only.
 
 ## 15. Not in v1
-Background jobs, websockets, email/SMTP, email verification, OAuth, pagination, rate limiting / login lockout, roles, OpenTelemetry, request IDs, generators, CI scaffold, frontend tests, file metadata table.
+Background jobs, websockets, email/SMTP, email verification, OAuth, pagination, rate limiting / login lockout, roles, OpenTelemetry, request IDs, generators, CI scaffold, file metadata table.

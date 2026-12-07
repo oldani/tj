@@ -4,22 +4,32 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build",
+    "test": "vitest",
+    "lint": "oxlint"
   },
   "dependencies": {
+    "@solidjs/meta": "2.0.0",
     "@solidjs/router": "2.0.1",
     "@solidjs/web": "2.0.5",
     "solid-js": "2.0.5"
   },
   "devDependencies": {
+    "@solidjs/diagnostics": "2.0.5",
+    "@solidjs/testing-library": "1.0.0-rc.2",
     "@solidjs/vite-plugin": "3.0.1",
     "@tailwindcss/vite": "4.3.5",
+    "@testing-library/jest-dom": "7.0.1",
     "@types/node": "26.6.11",
+    "eslint-plugin-solid": "0.20.1",
+    "filesystem-routing": "0.5.0",
+    "jsdom": "31.0.1",
     "oxfmt": "0.81.0",
-    "oxlint": "1.96.0",
+    "oxlint": "1.92.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.1",
-    "vite-plugin-compression2": "2.5.4"
+    "vite-plugin-compression2": "2.5.4",
+    "vitest": "5.1.2"
   }
 }

@@ -1,13 +1,9 @@
 import { useNavigate, useSearchParams } from "@solidjs/router";
 import { createSignal, Show } from "solid-js";
 import { ApiError } from "../api/api";
-import { login } from "../api/auth";
+import { login, safeNext } from "../api/auth";
 import { useAuth } from "../components/AuthProvider";
 import { Field } from "../components/Field";
-
-export function safeNext(next: unknown): string {
-  return typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? next : "/";
-}
 
 export default function Login() {
   const auth = useAuth();

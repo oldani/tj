@@ -19,7 +19,7 @@ import (
 //go:embed all:template
 var templates embed.FS
 
-var spaOnly = []string{"web", "package.json.tmpl", "vite.config.ts", "tsconfig.json", ".oxlintrc.json", ".oxfmtrc.json"}
+var spaOnly = []string{"web", "package.json.tmpl", "vite.config.ts", "tsconfig.json", "oxlint.config.ts", ".oxfmtrc.json", "AGENTS.md"}
 
 type project struct {
 	Module    string

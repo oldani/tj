@@ -8,8 +8,8 @@ Opinions are hard-coded, there are no plugins, and breaking changes are allowed.
 One tag (`v0.x.y`) versions both; `tj new` pins new apps to the CLI's own version.
 The design lives in [docs/DESIGN.md](docs/DESIGN.md).
 
-**Stack:** Go 1.27 · Gin · pgx v5 (no sqlc) · goose · Postgres 19 · Solid 2 +
-`@solidjs/router` 2 · Tailwind 4 · Vite 8 · TypeScript 7 · oxlint/oxfmt ·
+**Stack:** Go 1.27 · Gin · pgx v5 (no sqlc) · goose · Postgres 19 · Solid 2 (from
+`npm create solid`) + `@solidjs/router` 2 · Tailwind 4 · Vite 8 · TypeScript 7 · oxlint/oxfmt ·
 golangci-lint v2 (gofumpt, tagliatelle `json: camel`).
 
 ## Quick start

@@ -17,3 +17,7 @@ export const register = (body: { name: string; email: string; password: string }
   api<User>("/auth/register", { method: "POST", body });
 
 export const logout = () => api<void>("/auth/logout", { method: "POST" });
+
+export function safeNext(next: unknown): string {
+  return typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? next : "/";
+}

@@ -7,7 +7,7 @@ export default function Home() {
     <Protected>
       <h1 class="text-2xl font-semibold">Hello, {auth.user()?.name || auth.user()?.email}</h1>
       <p class="mt-2 text-zinc-600">
-        Edit <code class="rounded bg-zinc-100 px-1">web/src/routes/Home.tsx</code> to get started.
+        Edit <code class="rounded bg-zinc-100 px-1">web/src/routes/index.tsx</code> to get started.
       </p>
     </Protected>
   );
