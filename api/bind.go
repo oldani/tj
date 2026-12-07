@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"mime"
+	"mime/multipart"
 	"net/http"
 	"reflect"
 	"strings"
@@ -26,21 +27,25 @@ import (
 //		return res
 //	}
 //
-// JSON bodies are decoded with encoding/json/v2 and limited to MaxBodySize.
-// Multipart and URL-encoded forms use gin's form binding (`form` tags).
+// JSON bodies (Content-Type: application/json) are decoded with
+// encoding/json/v2 and limited to MaxBodySize. Multipart and URL-encoded
+// forms use gin's form binding (`form` tags). Any other media type is
+// answered with 415.
 func Bind(c *gin.Context, in any) Response {
 	ctype, _, _ := mime.ParseMediaType(c.ContentType())
-	switch ctype {
-	case "multipart/form-data", "application/x-www-form-urlencoded":
+	switch {
+	case ctype == "multipart/form-data" || ctype == "application/x-www-form-urlencoded":
 		b := binding.Form
 		if ctype == "multipart/form-data" {
 			b = binding.FormMultipart
-			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, core.From(c).MaxUploadSize)
 		}
 		if err := c.ShouldBindWith(in, b); err != nil {
 			return bindError(err)
 		}
 		return nil
+	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
+	default:
+		return Abort(http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
 	}
 
 	body := http.MaxBytesReader(c.Writer, c.Request.Body, core.From(c).MaxBodySize)
@@ -51,6 +56,33 @@ func Bind(c *gin.Context, in any) Response {
 		return bindError(err)
 	}
 	return nil
+}
+
+// FormFile returns an uploaded file, or the error response to return: 422
+// when the field is missing, 413 when the request exceeds MaxUploadSize.
+// tj caps multipart bodies at MaxUploadSize before any parsing, so an
+// oversized upload is rejected without being buffered.
+//
+//	fh, res := FormFile(c, "avatar")
+//	if res != nil {
+//		return res
+//	}
+//	if err := storage.PutFile(c, key, fh); err != nil { … }
+func FormFile(c *gin.Context, field string) (*multipart.FileHeader, Response) {
+	fh, err := c.FormFile(field)
+	var tooLarge *http.MaxBytesError
+	switch {
+	case errors.As(err, &tooLarge):
+		return nil, Abort(http.StatusRequestEntityTooLarge)
+	case errors.Is(err, http.ErrMissingFile) || errors.Is(err, http.ErrNotMultipart):
+		return nil, Fail(Errors{field: {"The " + attribute(field) + " field is required."}})
+	case err != nil:
+		return nil, Abort(http.StatusBadRequest, "The request body could not be read.")
+	}
+	if fh.Size > core.From(c).MaxUploadSize {
+		return nil, Abort(http.StatusRequestEntityTooLarge)
+	}
+	return fh, nil
 }
 
 func decodeError(err error) Response {

@@ -92,6 +92,7 @@ func TestBindDecodeErrors(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
 
+	tt.Client.Header.Set("Content-Type", "application/json")
 	res := tt.Client.Post("/api/posts", []byte(`{"title": 42}`)).AssertStatus(http.StatusUnprocessableEntity).Map()
 	errs := res["errors"].(map[string]any)
 	if got := errs["title"].([]any)[0]; got != "The title field must be a string." {
@@ -104,11 +105,24 @@ func TestBindDecodeErrors(t *testing.T) {
 	big := `{"title":"` + strings.Repeat("a", 2<<20) + `"}`
 	tt.Client.Post("/api/posts", []byte(big)).AssertStatus(http.StatusRequestEntityTooLarge)
 
+	tt.Client.Header.Del("Content-Type")
 	ok := tt.Client.Post("/api/posts", map[string]any{"title": "Hi", "author": map[string]string{"name": "Ada"}}).
 		AssertStatus(http.StatusCreated).Map()
 	if ok["title"] != "Hi" {
 		t.Errorf("echo = %v", ok)
 	}
+}
+
+func TestBindRequiresJSON(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	// A bearer client skips the CSRF checks, so this reaches Bind.
+	c := tt.NewClient().WithToken(tt.CreateUser("ada@example.com", "correct horse"))
+	c.Header.Set("Content-Type", "text/plain")
+	c.Post("/api/posts", []byte(`{"title":"Hi","author":{"name":"Ada"}}`)).
+		AssertStatus(http.StatusUnsupportedMediaType)
+	c.Header.Set("Content-Type", "application/json; charset=utf-8")
+	c.Post("/api/posts", []byte(`{"title":"Hi","author":{"name":"Ada"}}`)).AssertStatus(http.StatusCreated)
 }
 
 func TestErrorMapping(t *testing.T) {

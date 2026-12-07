@@ -113,9 +113,9 @@ func routes(r *Router) {
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
 	r.GET("/oops", func(*gin.Context) Response { return Error(errors.New("secret detail")) })
 	r.POST("/upload", func(c *gin.Context) Response {
-		fh, err := c.FormFile("file")
-		if err != nil {
-			return Fail(Errors{"file": {"The file field is required."}})
+		fh, res := FormFile(c, "file")
+		if res != nil {
+			return res
 		}
 		key := "uploads/" + fh.Filename
 		if err := storage.PutFile(c, key, fh); err != nil {

@@ -150,8 +150,9 @@ type ChangePasswordInput struct {
 	PasswordConfirmation string `json:"passwordConfirmation" binding:"required,eqfield=Password"`
 }
 
-// ChangePassword checks the current password, sets the new one and signs out
-// every other session.
+// ChangePassword checks the current password, then sets the new one and ends
+// every session in one transaction. Only after that commits is this browser
+// signed in again.
 func ChangePassword(c *gin.Context) Response {
 	var in ChangePasswordInput
 	if res := Bind(c, &in); res != nil {
@@ -164,14 +165,7 @@ func ChangePassword(c *gin.Context) Response {
 	if !auth.Check(user.PasswordHash, in.CurrentPassword) {
 		return Fail(Errors{"currentPassword": {"The password is incorrect."}})
 	}
-	hash, err := auth.Hash(in.Password)
-	if err != nil {
-		return Error(err)
-	}
-	if err := db.SetPassword(c, user.ID, hash); err != nil {
-		return Error(err)
-	}
-	if err := auth.RevokeAll(c, user.ID); err != nil {
+	if err := auth.SetPassword(c, user.ID, in.Password); err != nil {
 		return Error(err)
 	}
 	if err := auth.Login(c, user.ID); err != nil {

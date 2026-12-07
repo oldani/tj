@@ -140,20 +140,24 @@ type Instance struct {
 // reported together as an *EnvError.
 func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
 	var app core.Provider
-	missing, invalid := core.CollectEnv(func() {
-		app = a.settings(mode)
-		s := app.TJ()
-		if s.SecretKey != "" && len(s.SecretKey) < 32 {
-			core.Invalid("SECRET_KEY", "must be at least 32 characters")
-		}
-	})
-	if len(missing) > 0 || len(invalid) > 0 {
+	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
+	if len(missing) > 0 {
 		return nil, &EnvError{Missing: missing, Invalid: invalid}
 	}
 	s := app.TJ()
 	s.Mode = mode
 	if configure != nil {
 		configure(s)
+	}
+	// Validate the final settings, whatever set them.
+	if len(s.SecretKey) < 32 {
+		invalid = append(invalid, "SECRET_KEY: must be at least 32 characters")
+	}
+	if s.DatabaseURL == "" {
+		invalid = append(invalid, "DATABASE_URL: must not be empty")
+	}
+	if len(invalid) > 0 {
+		return nil, &EnvError{Invalid: invalid}
 	}
 
 	logger := newLogger(mode, s.LogLevel)

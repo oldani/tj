@@ -32,17 +32,16 @@ func CreateUser(c context.Context, name, email, passwordHash string) (User, erro
 		pg.NamedArgs{"name": name, "email": email, "passwordHash": passwordHash})
 }
 
-// SetPassword replaces a user's password hash.
-func SetPassword(c context.Context, id uuid.UUID, passwordHash string) error {
-	_, err := pg.Exec(c, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, id, passwordHash)
-	return err
-}
-
-// UpsertPassword sets the password of the user with email, creating the user
-// when there is none. It reports whether the user was created.
-func UpsertPassword(c context.Context, email, passwordHash string) (created bool, err error) {
-	return pg.Get[bool](c, `
-		INSERT INTO users (email, password_hash) VALUES ($1, $2)
-		ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash, updated_at = now()
-		RETURNING xmax = 0`, email, passwordHash)
+// FindOrCreateUser returns the ID of the user with email, creating the user
+// (with no usable password) when there is none.
+func FindOrCreateUser(c context.Context, email string) (id uuid.UUID, created bool, err error) {
+	type row struct {
+		ID      uuid.UUID
+		Created bool
+	}
+	r, err := pg.Get[row](c, `
+		INSERT INTO users (email, password_hash) VALUES ($1, '')
+		ON CONFLICT (email) DO UPDATE SET email = excluded.email
+		RETURNING id, xmax = 0 AS created`, email)
+	return r.ID, r.Created, err
 }

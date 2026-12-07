@@ -53,8 +53,7 @@ func (a *App) Command() *cli.Command {
 		},
 	}
 	for _, c := range a.commands {
-		a.bootActions(c)
-		cmds = append(cmds, c)
+		cmds = append(cmds, a.bootActions(c))
 	}
 	return &cli.Command{
 		Name:           a.name,
@@ -90,14 +89,19 @@ func (a *App) withInstance(fn func(ctx context.Context, i *Instance, cmd *cli.Co
 	}
 }
 
-// bootActions makes app commands (and their subcommands) receive a booted context.
-func (a *App) bootActions(c *cli.Command) {
+// bootActions returns a copy of c (and its subcommands) whose actions
+// receive a booted context. The app's registered commands are left as they
+// are, so building the command line twice doesn't wrap actions twice.
+func (a *App) bootActions(c *cli.Command) *cli.Command {
+	clone := *c
 	if act := c.Action; act != nil {
-		c.Action = a.withInstance(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
+		clone.Action = a.withInstance(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
 			return act(ctx, cmd)
 		})
 	}
-	for _, sub := range c.Commands {
-		a.bootActions(sub)
+	clone.Commands = make([]*cli.Command, len(c.Commands))
+	for n, sub := range c.Commands {
+		clone.Commands[n] = a.bootActions(sub)
 	}
+	return &clone
 }

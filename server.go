@@ -13,12 +13,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/autotls"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/oldani/tj/api"
-	"github.com/oldani/tj/auth"
 	"github.com/oldani/tj/storage"
 )
 
@@ -49,16 +47,30 @@ func (i *Instance) Handler() (http.Handler, error) {
 		fn(r)
 	}
 
-	spa, err := newSPA(i.app.frontend)
-	if err != nil {
-		return nil, err
+	if i.app.frontend != nil {
+		spa, err := newSPA(i.app.frontend)
+		if err != nil {
+			return nil, err
+		}
+		e.NoRoute(spa.serve)
+	} else {
+		e.NoRoute(api.Wrap(func(*gin.Context) api.Response { return api.Abort(http.StatusNotFound) }))
 	}
-	e.NoRoute(spa.serve)
 
+	maxUpload := s.MaxUploadSize + multipartOverhead
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Cap multipart bodies before anything parses them (c.FormFile,
+		// Bind), chunked or not, so oversized uploads are never spooled.
+		if ctype, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ctype == "multipart/form-data" {
+			r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
+		}
 		e.ServeHTTP(w, r.WithContext(i.Attach(r.Context())))
 	}), nil
 }
+
+// multipartOverhead is room for form fields and part headers on top of
+// MaxUploadSize.
+const multipartOverhead = 1 << 20
 
 // allowedHosts returns the Host patterns to accept, or nil to accept any.
 func (i *Instance) allowedHosts() []string {
@@ -187,9 +199,12 @@ func cors(origins []string) gin.HandlerFunc {
 	}
 }
 
-// csrfCheck guards cookie-authenticated unsafe requests: the body must be
-// JSON or multipart, and the request must come from the same origin (or a
-// CORS origin). Bearer-token requests are not affected.
+// csrfCheck guards unsafe requests that a browser could send with cookies:
+// the body must be JSON or multipart, and the request must come from the same
+// origin (or a CORS origin). It applies whether or not a session cookie is
+// present, so cross-site requests can't establish a session either (login
+// CSRF). Bearer-token requests are not affected: browsers can't attach that
+// header cross-origin without a CORS preflight.
 func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range trusted {
@@ -204,7 +219,7 @@ func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
 			c.Next()
 			return
 		}
-		if _, err := r.Cookie(auth.CookieName); err != nil || strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			c.Next()
 			return
 		}
@@ -226,7 +241,9 @@ func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
 }
 
 // serve runs the HTTP server until ctx is canceled, then drains in-flight
-// requests and closes the pool.
+// requests and closes the pool. With TLS_DOMAINS it serves HTTPS on :443 with
+// Let's Encrypt certificates and ACME challenges plus redirects on :80; both
+// servers use the configured timeouts and shutdown deadline.
 func (i *Instance) serve(ctx context.Context) error {
 	s := i.Settings
 	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 && !s.TLS() {
@@ -239,39 +256,80 @@ func (i *Instance) serve(ctx context.Context) error {
 	defer i.Close()
 	log := i.Logger
 
+	newServer := func(addr string, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr:              addr,
+			Handler:           h,
+			ReadHeaderTimeout: s.ReadHeaderTimeout,
+			ReadTimeout:       s.ReadTimeout,
+			WriteTimeout:      s.WriteTimeout,
+			IdleTimeout:       s.IdleTimeout,
+			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+		}
+	}
+	var servers []*http.Server
 	if s.TLS() {
 		m := &autocert.Manager{
 			Prompt:     autocert.AcceptTOS,
 			HostPolicy: autocert.HostWhitelist(s.TLSDomains...),
 			Cache:      certCache{i},
 		}
+		https := newServer(":443", h)
+		https.TLSConfig = m.TLSConfig()
+		// :80 answers ACME HTTP-01 challenges and redirects everything else.
+		servers = append(servers, https, newServer(":80", m.HTTPHandler(nil)))
 		log.Info("listening", "https", ":443", "http", ":80", "domains", s.TLSDomains, "version", version)
-		return autotls.RunWithOptions(ctx, h, autotls.WithManager(m))
+	} else {
+		servers = append(servers, newServer(":"+s.Port, h))
+		log.Info("listening", "addr", "http://localhost:"+s.Port, "mode", string(s.Mode), "version", version)
+	}
+	return runServers(ctx, servers, s.ShutdownTimeout, log)
+}
+
+// runServers binds every server first (so a busy port fails at once), serves
+// until ctx is canceled or one fails, then shuts all down within timeout.
+func runServers(ctx context.Context, servers []*http.Server, timeout time.Duration, log *slog.Logger) error {
+	var lc net.ListenConfig
+	listeners := make([]net.Listener, 0, len(servers))
+	for _, srv := range servers {
+		ln, err := lc.Listen(ctx, "tcp", srv.Addr)
+		if err != nil {
+			for _, l := range listeners {
+				l.Close()
+			}
+			return err
+		}
+		listeners = append(listeners, ln)
+	}
+	errc := make(chan error, len(servers))
+	for n, srv := range servers {
+		go func() {
+			var err error
+			if srv.TLSConfig != nil {
+				err = srv.ServeTLS(listeners[n], "", "")
+			} else {
+				err = srv.Serve(listeners[n])
+			}
+			if errors.Is(err, http.ErrServerClosed) {
+				err = nil
+			}
+			errc <- err
+		}()
 	}
 
-	srv := &http.Server{
-		Addr:              ":" + s.Port,
-		Handler:           h,
-		ReadHeaderTimeout: s.ReadHeaderTimeout,
-		ReadTimeout:       s.ReadTimeout,
-		WriteTimeout:      s.WriteTimeout,
-		IdleTimeout:       s.IdleTimeout,
-		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
-	}
-	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	log.Info("listening", "addr", "http://localhost:"+s.Port, "mode", string(s.Mode), "version", version)
-
+	var serveErr error
 	select {
-	case err := <-errc:
-		return err
+	case serveErr = <-errc:
 	case <-ctx.Done():
 	}
-	log.Info("shutting down", "timeout", s.ShutdownTimeout.String())
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.ShutdownTimeout)
+	log.Info("shutting down", "timeout", timeout.String())
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
-		return err
+	errs := []error{serveErr}
+	for _, srv := range servers {
+		if err := srv.Shutdown(sctx); err != nil {
+			errs = append(errs, err, srv.Close())
+		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

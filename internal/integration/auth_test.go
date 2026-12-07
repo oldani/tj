@@ -3,6 +3,8 @@ package integration_test
 import (
 	"errors"
 	"net/http"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -154,11 +156,97 @@ func TestCSRF(t *testing.T) {
 	tt.Client.Header.Del("Origin")
 	tt.Client.Header.Set("Sec-Fetch-Site", "cross-site")
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusForbidden)
+}
 
-	// Without a session cookie there is nothing to forge.
-	anon := tt.NewClient()
-	anon.Header.Set("Origin", "https://evil.example")
-	anon.Post("/api/posts", []byte("a=b")).AssertStatus(http.StatusBadRequest)
+// Requests that establish a session are guarded too (login CSRF): no cookie
+// is needed for the checks to apply.
+func TestLoginCSRF(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	tt.CreateUser("ada@example.com", "correct horse")
+	creds := map[string]string{"email": "ada@example.com", "password": "correct horse"}
+
+	cross := tt.NewClient()
+	cross.Header.Set("Origin", "https://evil.example")
+	cross.Post("/api/login", creds).AssertStatus(http.StatusForbidden)
+	if cross.Cookie(auth.CookieName) != "" {
+		t.Fatal("cross-origin login set a session cookie")
+	}
+
+	site := tt.NewClient()
+	site.Header.Set("Sec-Fetch-Site", "cross-site")
+	site.Post("/api/login", creds).AssertStatus(http.StatusForbidden)
+
+	form := tt.NewClient()
+	form.Header.Set("Content-Type", "text/plain")
+	form.Post("/api/login", []byte(`{"email":"ada@example.com","password":"correct horse"}`)).
+		AssertStatus(http.StatusUnsupportedMediaType)
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions`); n != 0 {
+		t.Fatalf("%d sessions created", n)
+	}
+
+	same := tt.NewClient()
+	same.Header.Set("Origin", tt.URL)
+	same.Post("/api/login", creds).AssertStatus(http.StatusNoContent)
+}
+
+// Rotation of a successor racing with reuse of its predecessor must never
+// leave a live token in the chain.
+func TestRefreshReuseRace(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("ada@example.com", "correct horse")
+
+	for range 20 {
+		first, err := auth.IssueTokens(ctx(tt), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := auth.Refresh(ctx(tt), first.RefreshToken)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), first.RefreshToken) }) // reuse
+		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), second.RefreshToken) })
+		wg.Wait()
+
+		live := tjtest.Get[int](tt, `SELECT count(*) FROM sessions
+			WHERE kind = 'refresh' AND revoked_at IS NULL
+			AND family_id = (SELECT family_id FROM sessions WHERE token_hash = sha256($1::bytea))`,
+			[]byte(first.RefreshToken))
+		if live != 0 {
+			t.Fatalf("%d live tokens left in a reused chain", live)
+		}
+	}
+}
+
+func TestSetPasswordEndsSessions(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("ada@example.com", "correct horse")
+	tt.Client.LoginAs(id)
+	tokens, err := auth.IssueTokens(ctx(tt), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := auth.SetPassword(ctx(tt), id, "battery staple"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
+	tt.Client.Post("/api/refresh", map[string]string{"refreshToken": tokens.RefreshToken}).
+		AssertStatus(http.StatusUnauthorized)
+	if _, err := auth.Attempt(ctx(tt), "ada@example.com", "battery staple"); err != nil {
+		t.Fatalf("new password: %v", err)
+	}
+
+	// A failure leaves both the password and the sessions untouched.
+	tt.Client.LoginAs(id)
+	if err := auth.SetPassword(ctx(tt), id, strings.Repeat("x", 73)); err == nil {
+		t.Fatal("73-byte password accepted")
+	}
+	tt.Client.Get("/api/me").AssertStatus(http.StatusOK)
 }
 
 func TestCORS(t *testing.T) {

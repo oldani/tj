@@ -101,14 +101,20 @@ type message struct {
 	Message string `json:"message"`
 }
 
+// writeJSON encodes v before committing the status, so an unencodable value
+// becomes a 500 instead of an empty success. Stream from a raw handler
+// (return nil) when the body should not be buffered.
 func writeJSON(c *gin.Context, status int, v any) {
+	data, err := json.Marshal(v, json.Deterministic(true))
+	if err != nil {
+		Log(c).ErrorContext(c, "encode response", "err", err)
+		_ = c.Error(err)
+		status, data = http.StatusInternalServerError, []byte(`{"message":"Server error."}`)
+	}
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Status(status)
-	if c.Request.Method == http.MethodHead {
-		return
-	}
-	if err := json.MarshalWrite(c.Writer, v, json.Deterministic(true)); err != nil {
-		Log(c).ErrorContext(c, "encode response", "err", err)
+	if c.Request.Method != http.MethodHead {
+		_, _ = c.Writer.Write(data)
 	}
 }
 

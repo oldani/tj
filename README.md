@@ -86,12 +86,16 @@ subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS
 ### HTTP
 
 Middleware: recover → access log → trusted hosts → security headers → CORS →
-CSRF (cookie-authenticated writes must be JSON or multipart and same-origin) →
-routes. `/health` pings the database. The API lives under `/api`; everything else
+CSRF → routes. The CSRF check covers every unsafe request without a bearer
+token — including login and registration, which have no cookie yet: the body
+must be JSON or multipart and the request same-origin (or a CORS origin).
+Multipart bodies are capped at `MaxUploadSize` before anything parses them. `/health` pings the database. The API lives under `/api`; everything else
 is the SPA (HTML navigations get `index.html`, `/assets/*` is immutable, `.br`/`.gz`
-siblings are served by `Accept-Encoding`). With `TLS_DOMAINS` set, Let's Encrypt
-certificates come from autotls with a Postgres cache. SIGINT/SIGTERM drain
-requests (15s); a second Ctrl-C exits at once.
+siblings are served by `Accept-Encoding`); API-only apps answer unknown paths
+with a JSON 404. With `TLS_DOMAINS` set, Let's Encrypt certificates come from
+`autocert` with a Postgres cache: HTTPS on :443, ACME challenges and redirects
+on :80, both with the configured timeouts. SIGINT/SIGTERM drain requests
+(15s); a second Ctrl-C exits at once.
 
 ### Handlers — `tj/api` (dot-imported)
 
@@ -113,6 +117,10 @@ func Create(c *gin.Context) Response {
 }
 ```
 
+`Bind` requires `application/json` (or a form media type) and answers 415
+otherwise. For uploads, `FormFile(c, field)` returns the file or a 413/422
+response, then `storage.PutFile` stores it.
+
 Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
 `Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
 the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
@@ -129,7 +137,10 @@ current transaction travels on the context; structs match columns by name
 bcrypt `Hash`/`Check`, `Attempt`, cookie sessions (`Login`/`Logout`; opaque,
 DB-backed, sliding 720h), tokens (`IssueTokens`, `Refresh` with rotation and reuse
 detection, `Revoke`; HS256 access JWTs, 15m), middleware `Authenticate`, plus
-`Identify` and `UserID`. No routes and no user type: the scaffold's
+`Identify` and `UserID`. `SetPassword` changes a password and ends all of the
+user's sessions and refresh tokens in one transaction; access JWTs already
+issued stay valid until they expire. Refresh rotation, reuse detection and
+`Revoke` serialize on a per-chain lock. No routes and no user type: the scaffold's
 `handlers/auth.go` and `db/users.go` are yours.
 
 ### Storage — `tj/storage`

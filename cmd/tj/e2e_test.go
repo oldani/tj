@@ -1,11 +1,15 @@
 package main
 
 import (
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestE2E scaffolds a project with the local checkout and runs it through
@@ -60,6 +64,7 @@ func TestE2E(t *testing.T) {
 			if !strings.HasPrefix(out, tc.name+" ") {
 				t.Fatalf("version = %q", out)
 			}
+			smokeServe(t, filepath.Join(dir, "bin", tc.name))
 			if _, err := os.Stat(filepath.Join(dir, "web", "dist", ".gitkeep")); tc.flags == nil && err != nil {
 				t.Fatal("tj build did not restore web/dist/.gitkeep")
 			}
@@ -80,4 +85,63 @@ func runIn(t *testing.T, dir string, env []string, name string, args ...string) 
 		t.Fatalf("%s %s: %v\n%s", name, strings.Join(args, " "), err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// smokeServe starts the built binary, waits for it to answer /health and
+// stops it with SIGINT, expecting a clean exit. The database is unreachable
+// (pgx connects lazily), so /health reports 503.
+func smokeServe(t *testing.T, bin string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+
+	cmd := exec.Command(bin, "serve")
+	cmd.Dir = t.TempDir()
+	cmd.Env = append(os.Environ(),
+		"PORT="+port,
+		"ALLOWED_HOSTS=localhost",
+		"SECRET_KEY=0123456789abcdef0123456789abcdef",
+		"DATABASE_URL=postgres://tj@127.0.0.1:1/tj?connect_timeout=1",
+	)
+	var out strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &out
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		res, err := http.Get("http://localhost:" + port + "/health")
+		if err == nil {
+			res.Body.Close()
+			if res.StatusCode != http.StatusServiceUnavailable {
+				t.Fatalf("/health = %d, want 503 without a database", res.StatusCode)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server never answered: %v\n%s", err, out.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	_ = cmd.Process.Signal(os.Interrupt)
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("serve exited with %v\n%s", err, out.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatalf("serve did not stop on SIGINT\n%s", out.String())
+	}
+	if !strings.Contains(out.String(), "shutting down") {
+		t.Fatalf("no graceful shutdown logged:\n%s", out.String())
+	}
 }

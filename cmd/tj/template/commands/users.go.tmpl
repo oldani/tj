@@ -10,7 +10,9 @@ import (
 	"os"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/oldani/tj/auth"
+	"github.com/oldani/tj/pg"
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
 
@@ -18,7 +20,8 @@ import (
 )
 
 // SetPassword is `users:set-password <email>`: it sets a user's password,
-// creating the user if needed. The password is read from the terminal (or
+// creating the user if needed, and ends all of the user's sessions and
+// refresh tokens in the same transaction. The password is read from the terminal (or
 // the first line of stdin).
 func SetPassword() *cli.Command {
 	return &cli.Command{
@@ -37,11 +40,15 @@ func SetPassword() *cli.Command {
 			if len(password) < 8 {
 				return errors.New("the password must be at least 8 characters")
 			}
-			hash, err := auth.Hash(password)
-			if err != nil {
-				return err
-			}
-			created, err := db.UpsertPassword(ctx, email, hash)
+			var created bool
+			err = pg.Tx(ctx, func(ctx context.Context) error {
+				var id uuid.UUID
+				var err error
+				if id, created, err = db.FindOrCreateUser(ctx, email); err != nil {
+					return err
+				}
+				return auth.SetPassword(ctx, id, password)
+			})
 			if err != nil {
 				return err
 			}

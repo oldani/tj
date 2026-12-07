@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // cmdDev starts the database, the Go server under air and Vite, with
@@ -44,50 +45,87 @@ func cmdDev() error {
 		procs = append(procs, &proc{name: "web", color: "\033[35m", cmd: exec.Command("npm", "run", "dev", "--", "--clearScreen=false")})
 	}
 
-	var mu sync.Mutex // serializes output lines
-	exited := make(chan *proc, len(procs))
-	for _, p := range procs {
-		if err := p.start(&mu); err != nil {
-			stopAll(procs, syscall.SIGINT)
-			return err
-		}
-		go func() { p.err = p.cmd.Wait(); p.done.Wait(); exited <- p }()
-	}
+	return supervise(procs)
+}
 
+// shutdownGrace is how long children get to exit after the first signal
+// before their process groups are killed.
+const shutdownGrace = 10 * time.Second
+
+// supervise starts procs, each in its own process group, and runs until all
+// have exited. The first signal, the first child to exit, or a failed start
+// begins one shutdown path: signal every group, wait for the leaders, kill
+// the groups after shutdownGrace (or a second signal), and finally kill the
+// groups once more to reap descendants that outlived their leader.
+func supervise(procs []*proc) error {
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
+	var mu sync.Mutex // serializes output lines
+	exited := make(chan *proc, len(procs))
+	var started []*proc
 	var first error
-	remaining, interrupted := len(procs), false
-	for remaining > 0 {
+	for _, p := range procs {
+		if err := p.start(&mu); err != nil {
+			first = err
+			break
+		}
+		started = append(started, p)
+		go func() {
+			err := p.cmd.Wait()
+			p.done.Wait()
+			p.err = err
+			exited <- p
+		}()
+	}
+
+	signalAll := func(s syscall.Signal) {
+		for _, p := range started {
+			_ = syscall.Kill(-p.pgid, s) // ESRCH once the whole group is gone
+		}
+	}
+	var force <-chan time.Time
+	stopping := false
+	stop := func(s syscall.Signal) {
+		stopping = true
+		signalAll(s)
+		force = time.After(shutdownGrace)
+	}
+	if first != nil {
+		stop(syscall.SIGINT)
+	}
+
+	for running := len(started); running > 0; {
 		select {
 		case s := <-sig:
-			if interrupted {
-				stopAll(procs, syscall.SIGKILL)
-				continue
+			if stopping {
+				signalAll(syscall.SIGKILL)
+			} else {
+				stop(s.(syscall.Signal))
 			}
-			interrupted = true
-			stopAll(procs, s.(syscall.Signal))
 		case p := <-exited:
-			remaining--
-			if !interrupted {
+			running--
+			if !stopping {
 				// One process died on its own: take the others down too.
-				interrupted = true
 				if p.err != nil {
 					first = fmt.Errorf("%s exited: %w", p.name, p.err)
 				}
-				stopAll(procs, syscall.SIGINT)
+				stop(syscall.SIGINT)
 			}
+		case <-force:
+			signalAll(syscall.SIGKILL)
 		}
 	}
+	signalAll(syscall.SIGKILL)
 	return first
 }
 
 type proc struct {
 	name, color string
 	cmd         *exec.Cmd
-	err         error
+	pgid        int            // set by start; read only by the supervisor
+	err         error          // set before the proc is sent on exited
 	done        sync.WaitGroup // output copied
 }
 
@@ -106,6 +144,7 @@ func (p *proc) start(mu *sync.Mutex) error {
 	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", p.name, err)
 	}
+	p.pgid = p.cmd.Process.Pid // Setpgid: the group ID is the leader's PID
 	prefix := fmt.Sprintf("%s%-4s│\033[0m ", p.color, p.name)
 	for _, r := range []io.Reader{stdout, stderr} {
 		p.done.Go(func() {
@@ -119,14 +158,6 @@ func (p *proc) start(mu *sync.Mutex) error {
 		})
 	}
 	return nil
-}
-
-func stopAll(procs []*proc, sig syscall.Signal) {
-	for _, p := range procs {
-		if p.cmd.Process != nil && p.cmd.ProcessState == nil {
-			_ = syscall.Kill(-p.cmd.Process.Pid, sig)
-		}
-	}
 }
 
 func hasFrontend() bool {

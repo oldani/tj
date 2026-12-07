@@ -3,8 +3,10 @@ package integration_test
 import (
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/oldani/tj"
@@ -78,4 +80,34 @@ func TestUploadTooLarge(t *testing.T) {
 	tt := tjtest.New(t, func(s *tj.Settings) { s.MaxUploadSize = 4 })
 	tt.Client.Post("/api/upload", tjtest.Form().File("file", "big.txt", []byte("more than four bytes"))).
 		AssertStatus(http.StatusRequestEntityTooLarge)
+
+	// The body is capped before multipart parsing, chunked or not: a 64 MiB
+	// upload is cut off after MaxUploadSize plus the form envelope, never
+	// spooled.
+	pr, pw := io.Pipe()
+	mw := multipart.NewWriter(pw)
+	var written atomic.Int64
+	go func() {
+		fw, _ := mw.CreateFormFile("file", "huge.bin")
+		chunk := make([]byte, 64<<10)
+		for range 1024 {
+			n, err := fw.Write(chunk)
+			written.Add(int64(n))
+			if err != nil {
+				pw.CloseWithError(err)
+				return
+			}
+		}
+		_ = mw.Close()
+		_ = pw.Close()
+	}()
+	tt.Client.Header.Set("Content-Type", mw.FormDataContentType())
+	tt.Client.Post("/api/upload", io.Reader(pr)).AssertStatus(http.StatusRequestEntityTooLarge)
+	_ = pr.Close()
+	if n := written.Load(); n >= 64<<20 {
+		t.Fatalf("server read the whole %d-byte upload", n)
+	}
+	if ok, _ := storage.Exists(ctx(tt), "uploads/huge.bin"); ok {
+		t.Fatal("oversized upload stored")
+	}
 }

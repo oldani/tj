@@ -1,6 +1,12 @@
 package api
 
-import "testing"
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/gin-gonic/gin"
+)
 
 func TestFailMessage(t *testing.T) {
 	for _, tc := range []struct {
@@ -30,5 +36,15 @@ func TestPaths(t *testing.T) {
 	}
 	if got := humanizeParam("FirstName LastName"); got != "first name, last name" {
 		t.Errorf("humanizeParam = %q", got)
+	}
+}
+
+func TestUnencodableJSONIs500(t *testing.T) {
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+	OK(map[string]any{"ch": make(chan int)}).Render(c)
+	if w.Code != http.StatusInternalServerError || w.Body.String() != `{"message":"Server error."}` {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }

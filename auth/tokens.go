@@ -33,30 +33,31 @@ func IssueTokens(ctx context.Context, userID uuid.UUID) (Tokens, error) {
 
 // Refresh exchanges a refresh token for a new pair. Refresh tokens are single
 // use: presenting one twice revokes its whole chain.
+//
+// Rotation, reuse handling and Revoke all hold the chain's lock, so a reuse
+// can never miss a successor minted by a concurrent rotation.
 func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 	type row struct {
 		UserID    uuid.UUID
-		FamilyID  uuid.UUID
 		ExpiresAt time.Time
 		RevokedAt *time.Time
 	}
 	var reused bool
 	var tokens Tokens
 	err := pg.Tx(ctx, func(ctx context.Context) error {
-		s, err := pg.Get[row](ctx, `SELECT user_id, family_id, expires_at, revoked_at FROM sessions
-			WHERE token_hash = $1 AND kind = 'refresh' FOR UPDATE`, hashToken(refreshToken))
-		if errors.Is(err, pgx.ErrNoRows) {
-			return ErrInvalidToken
+		family, err := lockFamily(ctx, refreshToken)
+		if err != nil {
+			return err
 		}
+		s, err := pg.Get[row](ctx, `SELECT user_id, expires_at, revoked_at FROM sessions
+			WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))
 		if err != nil {
 			return err
 		}
 		if s.RevokedAt != nil {
 			// A rotated token came back: someone else has the chain. Kill it.
 			reused = true
-			_, err := pg.Exec(ctx, `UPDATE sessions SET revoked_at = now()
-				WHERE family_id = $1 AND revoked_at IS NULL`, s.FamilyID)
-			return err
+			return revokeFamily(ctx, family)
 		}
 		if time.Now().After(s.ExpiresAt) {
 			return ErrInvalidToken
@@ -65,7 +66,7 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 			WHERE token_hash = $1`, hashToken(refreshToken)); err != nil {
 			return err
 		}
-		tokens, err = issue(ctx, s.UserID, s.FamilyID)
+		tokens, err = issue(ctx, s.UserID, family)
 		return err
 	})
 	if err != nil {
@@ -78,12 +79,40 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 }
 
 // Revoke ends the refresh-token chain refreshToken belongs to. Access tokens
-// already issued stay valid until they expire.
+// already issued stay valid until they expire (AccessTokenTTL).
 func Revoke(ctx context.Context, refreshToken string) error {
+	err := pg.Tx(ctx, func(ctx context.Context) error {
+		family, err := lockFamily(ctx, refreshToken)
+		if err != nil {
+			return err
+		}
+		return revokeFamily(ctx, family)
+	})
+	if errors.Is(err, ErrInvalidToken) {
+		return nil // unknown token: nothing to revoke
+	}
+	return err
+}
+
+// lockFamily finds the chain of a refresh token and takes a transaction-scoped
+// advisory lock on it. The family ID never changes, so every operation on a
+// chain serializes on the same lock whichever token it starts from.
+func lockFamily(ctx context.Context, refreshToken string) (uuid.UUID, error) {
+	family, err := pg.Get[uuid.UUID](ctx, `SELECT family_id FROM sessions
+		WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return uuid.Nil, ErrInvalidToken
+	}
+	if err != nil {
+		return uuid.Nil, err
+	}
+	_, err = pg.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, family)
+	return family, err
+}
+
+func revokeFamily(ctx context.Context, family uuid.UUID) error {
 	_, err := pg.Exec(ctx, `UPDATE sessions SET revoked_at = now()
-		WHERE revoked_at IS NULL AND family_id = (
-			SELECT family_id FROM sessions WHERE token_hash = $1 AND kind = 'refresh')`,
-		hashToken(refreshToken))
+		WHERE family_id = $1 AND revoked_at IS NULL`, family)
 	return err
 }
 

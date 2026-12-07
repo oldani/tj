@@ -124,6 +124,28 @@ func NewSession(ctx context.Context, userID uuid.UUID) (string, error) {
 	return token, err
 }
 
+// SetPassword replaces a user's password and, in the same transaction, ends
+// every cookie session and refresh token of that user. Use it for password
+// changes and resets; after it returns, call Login to keep the current browser
+// signed in. Access JWTs already issued stay valid until they expire
+// (AccessTokenTTL, 15 minutes by default).
+func SetPassword(ctx context.Context, userID uuid.UUID, password string) error {
+	hash, err := Hash(password)
+	if err != nil {
+		return err
+	}
+	return pg.Tx(ctx, func(ctx context.Context) error {
+		n, err := pg.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, hash)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return pgx.ErrNoRows
+		}
+		return RevokeAll(ctx, userID)
+	})
+}
+
 // RevokeAll ends every session and refresh token of a user, e.g. after a
 // password change.
 func RevokeAll(ctx context.Context, userID uuid.UUID) error {
