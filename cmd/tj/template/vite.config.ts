@@ -9,7 +9,7 @@ export default defineConfig({
   root: "web",
   // Turnkey client mode: no index.html and no mount file — the plugin generates
   // the entries around src/App.tsx (wrapped in src/Document.tsx) and `vite build`
-  // prerenders the shell into a purely static web/dist, which Go embeds.
+  // prerenders the shell into a purely static web/dist/client, which Go embeds.
   plugins: [
     solid({ start: true, extensions: [".jsx", ".tsx"], diagnostics: true }),
     fileRoutes({ types: true }),
@@ -25,14 +25,6 @@ export default defineConfig({
       exclude: [/\.vite\//],
       deleteOriginalAssets: false,
     }),
-    {
-      // The Solid plugin builds into dist/client; Go embeds web/dist.
-      name: "tj:out-dir",
-      config: {
-        order: "post",
-        handler: () => ({ environments: { client: { build: { outDir: "dist" } } } }),
-      },
-    },
   ],
   build: {
     target: "esnext",

@@ -51,7 +51,7 @@ web/src/routes/         file routes: index, login, register, [...404]
 web/src/{api,components}/
 web/file-routes.d.ts    generated route types (committed)
 web/public/             favicon.ico, robots.txt (copied as-is by Vite)
-web/dist/.gitkeep       build output; only .gitkeep committed
+web/dist/.gitkeep       build output (`web/dist/client`); only .gitkeep committed
 storage/                local storage (gitignored)
 ```
 - `--api-only` omits `web/`, `package.json`, Vite/TS/oxc config.
@@ -124,7 +124,7 @@ storage/                local storage (gitignored)
 - `api.ts`: fetch wrapper throwing typed `ApiError` (`message` / `errors`); 401 → `/login?next=<path>`. TS types written by hand.
 - Auth: login/register pages, auth store (`/api/auth/me` on boot), `<Protected>` wrapper, logout.
 - `vite-plugin-compression2`: gzip + brotli (quality 11), threshold 1 KB, originals kept.
-- `@solidjs/vite-plugin` in client start mode prerenders the shell; a small post plugin redirects its `dist/client` output to `web/dist`.
+- `@solidjs/vite-plugin` in client start mode prerenders the shell into `web/dist/client` (its convention); `Frontend()` serves that subdirectory of the embedded `web/dist`.
 - Dev: Vite on `:5173` proxies `/api` → Go `:8080`, preserving `Host`.
 
 ## 14. Testing & deploy

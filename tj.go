@@ -71,7 +71,7 @@ func (a *App) Migrations(fsys fs.FS) *App {
 }
 
 func (a *App) Frontend(fsys fs.FS) *App {
-	a.frontend = subIfExists(fsys, "web/dist")
+	a.frontend = subIfExists(fsys, "web/dist/client")
 	return a
 }
 

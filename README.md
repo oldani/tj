@@ -38,7 +38,8 @@ open http://localhost:5173
 `tj` loads `.env` for `dev` and forwarded commands. The app binary never reads `.env`.
 The binary name is the last segment of the module path. `web/dist/.gitkeep` is
 committed (and restored after builds) so a fresh clone compiles; without a
-frontend build the binary serves a "frontend not built" page.
+frontend build the binary serves a "frontend not built" page. Vite builds into
+`web/dist/client`, which `Frontend` serves.
 
 ## The app
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -61,7 +62,7 @@ func TestE2E(t *testing.T) {
 			if !strings.HasPrefix(out, tc.name+" ") {
 				t.Fatalf("version = %q", out)
 			}
-			smokeServe(t, filepath.Join(dir, "bin", tc.name))
+			smokeServe(t, filepath.Join(dir, "bin", tc.name), tc.flags == nil)
 			if _, err := os.Stat(filepath.Join(dir, "web", "dist", ".gitkeep")); tc.flags == nil && err != nil {
 				t.Fatal("tj build did not restore web/dist/.gitkeep")
 			}
@@ -84,7 +85,7 @@ func runIn(t *testing.T, dir string, env []string, name string, args ...string) 
 	return strings.TrimSpace(string(out))
 }
 
-func smokeServe(t *testing.T, bin string) {
+func smokeServe(t *testing.T, bin string, spa bool) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -122,6 +123,20 @@ func smokeServe(t *testing.T, bin string) {
 			t.Fatalf("server never answered: %v\n%s", err, out.String())
 		}
 		time.Sleep(100 * time.Millisecond)
+	}
+
+	if spa {
+		req, _ := http.NewRequest(http.MethodGet, "http://localhost:"+port+"/login", nil)
+		req.Header.Set("Accept", "text/html")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(res.Body)
+		res.Body.Close()
+		if res.StatusCode != http.StatusOK || strings.Contains(string(body), "Frontend not built") {
+			t.Fatalf("/login = %d, want the built SPA:\n%s", res.StatusCode, body)
+		}
 	}
 
 	_ = cmd.Process.Signal(os.Interrupt)
