@@ -1,0 +1,191 @@
+// Package handlers holds one file per feature.
+package handlers
+
+import (
+	"errors"
+[[- if .APIOnly]]
+	"net/http"
+[[- end]]
+
+	"github.com/gin-gonic/gin"
+	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/auth"
+[[- if not .APIOnly]]
+	"github.com/oldani/tj/pg"
+[[- end]]
+
+	"[[.Module]]/db"
+)
+[[if .APIOnly]]
+// TokenInput exchanges credentials for tokens.
+type TokenInput struct {
+	Email    string `json:"email"    binding:"required,email"`
+	Password string `json:"password" binding:"required"`
+}
+
+// Token returns an access/refresh token pair for valid credentials.
+func Token(c *gin.Context) Response {
+	var in TokenInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	id, err := auth.Attempt(c, in.Email, in.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		return Fail(Errors{"email": {"These credentials do not match our records."}})
+	}
+	if err != nil {
+		return Error(err)
+	}
+	tokens, err := auth.IssueTokens(c, id)
+	if err != nil {
+		return Error(err)
+	}
+	return OK(tokens)
+}
+
+// RefreshInput carries a refresh token.
+type RefreshInput struct {
+	RefreshToken string `json:"refreshToken" binding:"required"`
+}
+
+// Refresh rotates a refresh token.
+func Refresh(c *gin.Context) Response {
+	var in RefreshInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	tokens, err := auth.Refresh(c, in.RefreshToken)
+	if errors.Is(err, auth.ErrInvalidToken) {
+		return Abort(http.StatusUnauthorized, "Invalid refresh token.")
+	}
+	if err != nil {
+		return Error(err)
+	}
+	return OK(tokens)
+}
+
+// Revoke ends a refresh token's chain (sign out).
+func Revoke(c *gin.Context) Response {
+	var in RefreshInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	if err := auth.Revoke(c, in.RefreshToken); err != nil {
+		return Error(err)
+	}
+	return NoContent()
+}
+[[- else]]
+// RegisterInput creates an account.
+type RegisterInput struct {
+	Name     string `json:"name"     binding:"required,max=255"`
+	Email    string `json:"email"    binding:"required,email,max=255"`
+	Password string `json:"password" binding:"required,min=8,max=72"`
+}
+
+// Register creates a user and signs them in.
+func Register(c *gin.Context) Response {
+	var in RegisterInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	hash, err := auth.Hash(in.Password)
+	if err != nil {
+		return Error(err)
+	}
+	user, err := db.CreateUser(c, in.Name, auth.NormalizeEmail(in.Email), hash)
+	if pg.IsUniqueViolation(err) {
+		return Fail(Errors{"email": {"The email has already been taken."}})
+	}
+	if err != nil {
+		return Error(err)
+	}
+	if err := auth.Login(c, user.ID); err != nil {
+		return Error(err)
+	}
+	return Created(user)
+}
+
+// LoginInput signs in with email and password.
+type LoginInput struct {
+	Email    string `json:"email"    binding:"required,email"`
+	Password string `json:"password" binding:"required"`
+}
+
+// Login starts a cookie session.
+func Login(c *gin.Context) Response {
+	var in LoginInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	id, err := auth.Attempt(c, in.Email, in.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		return Fail(Errors{"email": {"These credentials do not match our records."}})
+	}
+	if err != nil {
+		return Error(err)
+	}
+	if err := auth.Login(c, id); err != nil {
+		return Error(err)
+	}
+	user, err := db.FindUser(c, id)
+	if err != nil {
+		return Error(err)
+	}
+	return OK(user)
+}
+
+// Logout ends the cookie session.
+func Logout(c *gin.Context) Response {
+	if err := auth.Logout(c); err != nil {
+		return Error(err)
+	}
+	return NoContent()
+}
+
+// ChangePasswordInput changes the signed-in user's password.
+type ChangePasswordInput struct {
+	CurrentPassword      string `json:"currentPassword"      binding:"required"`
+	Password             string `json:"password"             binding:"required,min=8,max=72"`
+	PasswordConfirmation string `json:"passwordConfirmation" binding:"required,eqfield=Password"`
+}
+
+// ChangePassword checks the current password, sets the new one and signs out
+// every other session.
+func ChangePassword(c *gin.Context) Response {
+	var in ChangePasswordInput
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	user, err := db.FindUser(c, auth.UserID(c))
+	if err != nil {
+		return Error(err)
+	}
+	if !auth.Check(user.PasswordHash, in.CurrentPassword) {
+		return Fail(Errors{"currentPassword": {"The password is incorrect."}})
+	}
+	hash, err := auth.Hash(in.Password)
+	if err != nil {
+		return Error(err)
+	}
+	if err := db.SetPassword(c, user.ID, hash); err != nil {
+		return Error(err)
+	}
+	if err := auth.RevokeAll(c, user.ID); err != nil {
+		return Error(err)
+	}
+	if err := auth.Login(c, user.ID); err != nil {
+		return Error(err)
+	}
+	return NoContent()
+}
+[[- end]]
+
+// Me returns the signed-in user.
+func Me(c *gin.Context) Response {
+	user, err := db.FindUser(c, auth.UserID(c))
+	if err != nil {
+		return Error(err)
+	}
+	return OK(user)
+}

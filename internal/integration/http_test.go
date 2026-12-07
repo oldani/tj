@@ -1,0 +1,178 @@
+package integration_test
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/oldani/tj/tjtest"
+)
+
+func TestHealth(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	res := tt.Client.Get("/health").AssertStatus(http.StatusOK)
+	if got := string(res.Body); got != `{"status":"ok"}` {
+		t.Fatalf("body = %s", got)
+	}
+}
+
+func TestSecurityHeaders(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	res := tt.Client.Get("/api/empty").AssertStatus(http.StatusOK)
+	want := map[string]string{
+		"X-Content-Type-Options":  "nosniff",
+		"Referrer-Policy":         "strict-origin-when-cross-origin",
+		"X-Frame-Options":         "DENY",
+		"Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+	}
+	for k, v := range want {
+		if got := res.Header.Get(k); got != v {
+			t.Errorf("%s = %q, want %q", k, got, v)
+		}
+	}
+	if res.Header.Get("Strict-Transport-Security") != "" {
+		t.Error("HSTS without TLS")
+	}
+}
+
+func TestSettingsOnContext(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	if got := tt.Client.Get("/api/greeting").AssertStatus(http.StatusOK).Map()["greeting"]; got != "hello" {
+		t.Fatalf("greeting = %v", got)
+	}
+}
+
+func TestNilSlicesEncodeAsEmptyArrays(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	if got := string(tt.Client.Get("/api/empty").Body); got != `{"items":[]}` {
+		t.Fatalf("body = %s", got)
+	}
+}
+
+func TestValidation(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	res := tt.Client.Post("/api/posts", map[string]any{
+		"title":                "far too long a title",
+		"items":                []map[string]int{{"qty": 1}, {"qty": 0}},
+		"password":             "a",
+		"passwordConfirmation": "b",
+	}).AssertStatus(http.StatusUnprocessableEntity)
+
+	var body struct {
+		Message string              `json:"message"`
+		Errors  map[string][]string `json:"errors"`
+	}
+	res.JSON(&body)
+	want := map[string]string{
+		"title":                "The title field must not be greater than 10 characters.",
+		"author.name":          "The author.name field is required.",
+		"items.1.qty":          "The items.1.qty field must be greater than or equal to 1.",
+		"passwordConfirmation": "The password confirmation field must match password.",
+	}
+	for field, msg := range want {
+		if got := body.Errors[field]; len(got) != 1 || got[0] != msg {
+			t.Errorf("errors[%s] = %v, want %q", field, got, msg)
+		}
+	}
+	if len(body.Errors) != len(want) {
+		t.Errorf("errors = %v", body.Errors)
+	}
+	if body.Message != "The title field must not be greater than 10 characters. (and 3 more errors)" {
+		t.Errorf("message = %q", body.Message)
+	}
+}
+
+func TestBindDecodeErrors(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	res := tt.Client.Post("/api/posts", []byte(`{"title": 42}`)).AssertStatus(http.StatusUnprocessableEntity).Map()
+	errs := res["errors"].(map[string]any)
+	if got := errs["title"].([]any)[0]; got != "The title field must be a string." {
+		t.Errorf("title error = %v", got)
+	}
+
+	tt.Client.Post("/api/posts", []byte(`{"title": `)).AssertStatus(http.StatusBadRequest)
+	tt.Client.Post("/api/posts", []byte(`not json`)).AssertStatus(http.StatusBadRequest)
+
+	big := `{"title":"` + strings.Repeat("a", 2<<20) + `"}`
+	tt.Client.Post("/api/posts", []byte(big)).AssertStatus(http.StatusRequestEntityTooLarge)
+
+	ok := tt.Client.Post("/api/posts", map[string]any{"title": "Hi", "author": map[string]string{"name": "Ada"}}).
+		AssertStatus(http.StatusCreated).Map()
+	if ok["title"] != "Hi" {
+		t.Errorf("echo = %v", ok)
+	}
+}
+
+func TestErrorMapping(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	res := tt.Client.Get("/api/users/01937b4e-0000-7000-8000-000000000000").AssertStatus(http.StatusNotFound)
+	if got := string(res.Body); got != `{"message":"Not Found"}` {
+		t.Errorf("404 body = %s", got)
+	}
+	tt.Client.Post("/api/dupe", nil).AssertStatus(http.StatusConflict)
+
+	res = tt.Client.Get("/api/oops").AssertStatus(http.StatusInternalServerError)
+	if got := string(res.Body); got != `{"message":"Server error."}` {
+		t.Errorf("500 body = %s", got)
+	}
+	tt.Client.Get("/api/boom").AssertStatus(http.StatusInternalServerError)
+	tt.Client.Get("/api/does-not-exist").AssertStatus(http.StatusNotFound)
+}
+
+func TestSPA(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	c := tt.NewClient()
+
+	get := func(path string, header ...string) *tjtest.Response {
+		for i := 0; i < len(header); i += 2 {
+			c.Header.Set(header[i], header[i+1])
+		}
+		defer func() { c.Header = http.Header{} }()
+		return c.Get(path)
+	}
+
+	// HTML navigations get index.html.
+	res := get("/settings/profile", "Accept", "text/html,application/xhtml+xml")
+	res.AssertStatus(http.StatusOK)
+	if !strings.Contains(string(res.Body), "<title>app</title>") || res.Header.Get("Cache-Control") != "no-cache" {
+		t.Fatalf("index: %s %v", res.Body, res.Header)
+	}
+	etag := res.Header.Get("ETag")
+	get("/settings/profile", "Accept", "text/html", "If-None-Match", etag).AssertStatus(http.StatusNotModified)
+
+	// Not HTML, or with an extension: a real 404.
+	get("/settings/profile", "Accept", "application/json").AssertStatus(http.StatusNotFound)
+	get("/missing.png", "Accept", "text/html").AssertStatus(http.StatusNotFound)
+	get("/.gitkeep").AssertStatus(http.StatusNotFound)
+
+	// Hashed assets are immutable and precompressed.
+	res = get("/assets/app-123.js", "Accept-Encoding", "gzip, br")
+	if string(res.Body) != "brotli-bytes" || res.Header.Get("Content-Encoding") != "br" ||
+		res.Header.Get("Cache-Control") != "public, max-age=31536000, immutable" {
+		t.Fatalf("br asset: %q %v", res.Body, res.Header)
+	}
+	res = get("/assets/app-123.js", "Accept-Encoding", "gzip, br;q=0")
+	if string(res.Body) != "gzip-bytes" {
+		t.Fatalf("gzip asset: %q", res.Body)
+	}
+	res = get("/assets/app-123.js", "Accept-Encoding", "identity")
+	if string(res.Body) != "console.log('identity')" || res.Header.Get("Content-Encoding") != "" {
+		t.Fatalf("identity asset: %q", res.Body)
+	}
+
+	// Public files are revalidated.
+	if cc := get("/favicon.svg").Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("favicon Cache-Control = %q", cc)
+	}
+}

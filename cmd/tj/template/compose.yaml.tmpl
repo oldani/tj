@@ -1,0 +1,20 @@
+# Local development database. `tj dev` starts it.
+services:
+  db:
+    image: postgres:19
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: [[.DBName]]
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d [[.DBName]]"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  db:

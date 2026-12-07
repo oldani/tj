@@ -1,0 +1,96 @@
+package tests
+
+import (
+	"net/http"
+	"testing"
+
+	"github.com/oldani/tj/tjtest"
+)
+[[if .APIOnly]]
+func TestTokenFlow(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	tt.CreateUser("ada@example.com", "correct horse")
+
+	var tokens struct {
+		AccessToken  string `json:"accessToken"`
+		RefreshToken string `json:"refreshToken"`
+	}
+	tt.Client.Post("/api/auth/token", map[string]string{
+		"email": "ada@example.com", "password": "correct horse",
+	}).AssertStatus(http.StatusOK).JSON(&tokens)
+
+	me := tt.NewClient()
+	me.Header.Set("Authorization", "Bearer "+tokens.AccessToken)
+	if got := me.Get("/api/auth/me").AssertStatus(http.StatusOK).Map()["email"]; got != "ada@example.com" {
+		t.Fatalf("email = %v", got)
+	}
+
+	tt.Client.Post("/api/auth/refresh", map[string]string{"refreshToken": tokens.RefreshToken}).
+		AssertStatus(http.StatusOK)
+	// A refresh token is single use.
+	tt.Client.Post("/api/auth/refresh", map[string]string{"refreshToken": tokens.RefreshToken}).
+		AssertStatus(http.StatusUnauthorized)
+}
+
+func TestTokenWrongPassword(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	tt.CreateUser("ada@example.com", "correct horse")
+
+	res := tt.Client.Post("/api/auth/token", map[string]string{
+		"email": "ada@example.com", "password": "wrong",
+	}).AssertStatus(http.StatusUnprocessableEntity)
+	if msg := res.Map()["message"]; msg != "These credentials do not match our records." {
+		t.Fatalf("message = %v", msg)
+	}
+}
+[[- else]]
+func TestRegisterLoginLogout(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	tt.Client.Post("/api/auth/register", map[string]string{
+		"name": "Ada", "email": "Ada@Example.com", "password": "correct horse",
+	}).AssertStatus(http.StatusCreated)
+
+	me := tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK).Map()
+	if me["email"] != "ada@example.com" {
+		t.Fatalf("email = %v", me["email"])
+	}
+	if _, leaked := me["passwordHash"]; leaked {
+		t.Fatal("password hash in response")
+	}
+
+	tt.Client.Post("/api/auth/logout", nil).AssertStatus(http.StatusNoContent)
+	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusUnauthorized)
+
+	tt.Client.Post("/api/auth/login", map[string]string{
+		"email": "ada@example.com", "password": "correct horse",
+	}).AssertStatus(http.StatusOK)
+	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK)
+}
+
+func TestRegisterValidation(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	res := tt.Client.Post("/api/auth/register", map[string]string{"email": "nope"}).
+		AssertStatus(http.StatusUnprocessableEntity).Map()
+	if res["message"] != "The name field is required. (and 2 more errors)" {
+		t.Fatalf("message = %v", res["message"])
+	}
+}
+
+func TestLoginAs(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("grace@example.com", "correct horse")
+
+	tt.Client.LoginAs(id)
+	tt.Client.Put("/api/auth/password", map[string]string{
+		"currentPassword": "correct horse", "password": "battery staple", "passwordConfirmation": "battery staple",
+	}).AssertStatus(http.StatusNoContent)
+	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK)
+}
+[[- end]]

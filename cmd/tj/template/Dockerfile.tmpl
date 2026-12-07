@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1
+[[- if not .APIOnly]]
+
+FROM node:26 AS web
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY vite.config.ts tsconfig.json ./
+COPY web ./web
+RUN npm run build
+[[- end]]
+
+FROM golang:1.27 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+[[- if not .APIOnly]]
+COPY --from=web /src/web/dist ./web/dist
+[[- end]]
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath \
+    -ldflags "-s -w -X github.com/oldani/tj.version=${VERSION}" \
+    -o /out/[[.Name]] .
+
+FROM gcr.io/distroless/static:nonroot
+WORKDIR /home/nonroot
+COPY --from=build /out/[[.Name]] /usr/local/bin/[[.Name]]
+USER nonroot:nonroot
+EXPOSE 8080
+# serve is the default command; run `[[.Name]] migrate up` as a separate deploy step.
+ENTRYPOINT ["/usr/local/bin/[[.Name]]"]

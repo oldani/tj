@@ -1,0 +1,30 @@
+package main
+
+import (
+[[- if not .APIOnly]]
+	"embed"
+[[end]]
+	"github.com/oldani/tj"
+
+	"[[.Module]]/commands"
+	"[[.Module]]/db"
+	"[[.Module]]/routes"
+	"[[.Module]]/settings"
+)
+[[if not .APIOnly]]
+// dist is the built frontend (tj build). Only .gitkeep is committed, so a
+// fresh clone compiles and serves a "frontend not built" page.
+//
+//go:embed all:web/dist
+var dist embed.FS
+[[end]]
+func main() {
+	tj.New(settings.New).
+		Migrations(db.Migrations).
+		Routes(routes.API).
+		Commands(commands.SetPassword()).
+[[- if not .APIOnly]]
+		Frontend(dist).
+[[- end]]
+		Run()
+}

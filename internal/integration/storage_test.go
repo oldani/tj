@@ -1,0 +1,81 @@
+package integration_test
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/oldani/tj"
+	"github.com/oldani/tj/storage"
+	"github.com/oldani/tj/tjtest"
+)
+
+func TestStorageLocal(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	c := ctx(tt)
+
+	if err := storage.Put(c, "a/b/hello.txt", strings.NewReader("hi")); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := storage.Exists(c, "a/b/hello.txt"); !ok || err != nil {
+		t.Fatalf("exists = %v, %v", ok, err)
+	}
+	rc, err := storage.Get(c, "a/b/hello.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(data) != "hi" {
+		t.Fatalf("data = %q", data)
+	}
+	for _, bad := range []string{"../escape", "/abs", "a/../../b", ""} {
+		if err := storage.Put(c, bad, strings.NewReader("x")); err == nil {
+			t.Errorf("key %q accepted", bad)
+		}
+	}
+	if err := storage.Delete(c, "a/b/hello.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Get(c, "a/b/hello.txt"); !errors.Is(err, storage.ErrNotFound) {
+		t.Fatalf("get deleted = %v", err)
+	}
+	if err := storage.Delete(c, "a/b/hello.txt"); err != nil {
+		t.Fatalf("delete missing = %v", err)
+	}
+}
+
+func TestUploadServeAndSignedURL(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	res := tt.Client.Post("/api/upload", tjtest.Form().File("file", "note.txt", []byte("hello file"))).
+		AssertStatus(http.StatusCreated).Map()
+	url := res["url"].(string)
+
+	if body := string(tt.Client.Get("/api/files/uploads/note.txt").AssertStatus(http.StatusOK).Body); body != "hello file" {
+		t.Fatalf("file body = %q", body)
+	}
+	dl := tt.Client.Get("/api/download/uploads/note.txt").AssertStatus(http.StatusOK)
+	if cd := dl.Header.Get("Content-Disposition"); cd != `attachment; filename=report.txt` {
+		t.Fatalf("Content-Disposition = %q", cd)
+	}
+	tt.Client.Get("/api/files/uploads/missing.txt").AssertStatus(http.StatusNotFound)
+
+	anon := tt.NewClient()
+	if body := string(anon.Get(url).AssertStatus(http.StatusOK).Body); body != "hello file" {
+		t.Fatalf("signed body = %q", body)
+	}
+	anon.Get(strings.Replace(url, "signature=", "signature=x", 1)).AssertStatus(http.StatusForbidden)
+	anon.Get(strings.Replace(url, "note.txt", "other.txt", 1)).AssertStatus(http.StatusForbidden)
+}
+
+func TestUploadTooLarge(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t, func(s *tj.Settings) { s.MaxUploadSize = 4 })
+	tt.Client.Post("/api/upload", tjtest.Form().File("file", "big.txt", []byte("more than four bytes"))).
+		AssertStatus(http.StatusRequestEntityTooLarge)
+}

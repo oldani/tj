@@ -1,0 +1,48 @@
+package db
+
+import (
+	"context"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/oldani/tj/pg"
+)
+
+// User is returned as is by the API; PasswordHash never leaves the server.
+type User struct {
+	ID           uuid.UUID `json:"id"`
+	Name         string    `json:"name"`
+	Email        string    `json:"email"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// FindUser returns the user with id, or pg.ErrNoRows.
+func FindUser(c context.Context, id uuid.UUID) (User, error) {
+	return pg.Get[User](c, `SELECT * FROM users WHERE id = $1`, id)
+}
+
+// CreateUser inserts a user. The email must be normalized (auth.NormalizeEmail).
+func CreateUser(c context.Context, name, email, passwordHash string) (User, error) {
+	return pg.Get[User](c, `
+		INSERT INTO users (name, email, password_hash)
+		VALUES (@name, @email, @passwordHash)
+		RETURNING *`,
+		pg.NamedArgs{"name": name, "email": email, "passwordHash": passwordHash})
+}
+
+// SetPassword replaces a user's password hash.
+func SetPassword(c context.Context, id uuid.UUID, passwordHash string) error {
+	_, err := pg.Exec(c, `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`, id, passwordHash)
+	return err
+}
+
+// UpsertPassword sets the password of the user with email, creating the user
+// when there is none. It reports whether the user was created.
+func UpsertPassword(c context.Context, email, passwordHash string) (created bool, err error) {
+	return pg.Get[bool](c, `
+		INSERT INTO users (email, password_hash) VALUES ($1, $2)
+		ON CONFLICT (email) DO UPDATE SET password_hash = excluded.password_hash, updated_at = now()
+		RETURNING xmax = 0`, email, passwordHash)
+}

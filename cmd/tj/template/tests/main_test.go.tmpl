@@ -1,0 +1,21 @@
+// Package tests holds black-box HTTP tests. TestMain starts postgres:19 in
+// Docker and migrates a template database; tjtest.New clones it per test.
+package tests
+
+import (
+	"testing"
+
+	"github.com/oldani/tj"
+	"github.com/oldani/tj/tjtest"
+
+	"[[.Module]]/db"
+	"[[.Module]]/routes"
+	"[[.Module]]/settings"
+)
+
+func TestMain(m *testing.M) { tjtest.Main(m, app) }
+
+// app mirrors main.go, without the frontend.
+func app() *tj.App {
+	return tj.New(settings.New).Migrations(db.Migrations).Routes(routes.API)
+}

@@ -1,0 +1,71 @@
+// Package commands holds the app's CLI commands, registered in main.go and
+// run with `tj <command>`.
+package commands
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/oldani/tj/auth"
+	"github.com/urfave/cli/v3"
+	"golang.org/x/term"
+
+	"[[.Module]]/db"
+)
+
+// SetPassword is `users:set-password <email>`: it sets a user's password,
+// creating the user if needed. The password is read from the terminal (or
+// the first line of stdin).
+func SetPassword() *cli.Command {
+	return &cli.Command{
+		Name:      "users:set-password",
+		Usage:     "Set a user's password, creating the user if needed",
+		ArgsUsage: "<email>",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			email := auth.NormalizeEmail(cmd.Args().First())
+			if email == "" {
+				return errors.New("usage: users:set-password <email>")
+			}
+			password, err := readPassword()
+			if err != nil {
+				return err
+			}
+			if len(password) < 8 {
+				return errors.New("the password must be at least 8 characters")
+			}
+			hash, err := auth.Hash(password)
+			if err != nil {
+				return err
+			}
+			created, err := db.UpsertPassword(ctx, email, hash)
+			if err != nil {
+				return err
+			}
+			if created {
+				fmt.Println("created", email)
+			} else {
+				fmt.Println("updated", email)
+			}
+			return nil
+		},
+	}
+}
+
+func readPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if term.IsTerminal(fd) {
+		fmt.Fprint(os.Stderr, "Password: ")
+		b, err := term.ReadPassword(fd)
+		fmt.Fprintln(os.Stderr)
+		return string(b), err
+	}
+	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", fmt.Errorf("read password: %w", err)
+	}
+	return strings.TrimRight(line, "\r\n"), nil
+}

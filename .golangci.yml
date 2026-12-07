@@ -1,0 +1,27 @@
+version: "2"
+
+linters:
+  enable:
+    - bodyclose
+    - errorlint
+    - misspell
+    - nilerr
+    - tagliatelle
+    - unconvert
+  settings:
+    tagliatelle:
+      case:
+        rules:
+          json: camel
+    staticcheck:
+      # Handlers dot-import tj's api package.
+      dot-import-whitelist:
+        - github.com/oldani/tj/api
+  exclusions:
+    presets:
+      - std-error-handling
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports

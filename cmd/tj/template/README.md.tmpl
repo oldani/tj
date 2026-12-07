@@ -1,0 +1,41 @@
+# [[.Name]]
+
+Built with [tj](https://github.com/oldani/tj).
+
+```sh
+tj dev                          # Postgres (Docker) + Go with live reload[[if not .APIOnly]] + Vite[[end]]
+tj migrate up                   # apply migrations (never automatic)
+tj migrate create add_posts     # new migration in db/migrations
+tj users:set-password <email>   # create a user or reset a password
+tj lint && tj fmt
+go test ./...                   # black-box tests in tests/ (needs Docker)
+tj build                        # bin/[[.Name]]
+```
+
+[[- if not .APIOnly]]
+
+In development open http://localhost:5173 (Vite, proxying `/api` to Go on :8080).
+[[- end]]
+
+## Layout
+
+| Path | What |
+|---|---|
+| `main.go` | wiring: settings, routes, commands[[if not .APIOnly]], embedded frontend[[end]] |
+| `settings/` | settings struct (`tj.Settings` + app fields); `settings.Get(c)` |
+| `routes/api.go` | every route, under `/api` |
+| `handlers/` | one file per feature |
+| `db/` | one file per table: model + queries; `db/migrations/*.sql` |
+| `commands/` | CLI commands, run with `tj <command>` |
+| `tests/` | black-box HTTP tests |
+[[- if not .APIOnly]]
+| `web/` | Solid frontend; `web/dist` is embedded by `tj build` |
+[[- end]]
+
+## Deploy
+
+```sh
+docker build --build-arg VERSION=$(git describe --tags --always) -t [[.Name]] .
+docker run --env-file prod.env [[.Name]] migrate up
+docker run --env-file prod.env -p 8080:8080 [[.Name]]
+```
