@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path"
@@ -28,7 +29,7 @@ var version = "dev"
 type App struct {
 	name       string
 	settings   func(Mode) core.Provider
-	routes     []func(*api.Router)
+	routes     []func(context.Context, *api.Router)
 	commands   []*cli.Command
 	migrations fs.FS
 	frontend   fs.FS
@@ -55,7 +56,9 @@ func SettingsOf[S any](ctx context.Context) *S {
 	return s
 }
 
-func (a *App) Routes(fn func(r *api.Router)) *App {
+// Routes registers fn to build the app's routes and middleware on the root
+// router. ctx carries the booted settings, pool and storage.
+func (a *App) Routes(fn func(ctx context.Context, r *api.Router)) *App {
 	a.routes = append(a.routes, fn)
 	return a
 }
@@ -121,6 +124,12 @@ func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*
 	}
 	if s.DatabaseURL == "" {
 		invalid = append(invalid, "DATABASE_URL: must not be empty")
+	}
+	cop := http.NewCrossOriginProtection()
+	for _, o := range s.CORSOrigins {
+		if err := cop.AddTrustedOrigin(o); err != nil {
+			invalid = append(invalid, "CORS_ORIGINS: "+err.Error())
+		}
 	}
 	if len(invalid) > 0 {
 		return nil, &EnvError{Invalid: invalid}

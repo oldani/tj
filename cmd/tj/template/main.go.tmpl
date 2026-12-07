@@ -18,7 +18,7 @@ var dist embed.FS
 func main() {
 	tj.New(settings.New).
 		Migrations(db.Migrations).
-		Routes(routes.API).
+		Routes(routes.Register).
 		Commands(commands.SetPassword()).
 [[- if not .APIOnly]]
 		Frontend(dist).

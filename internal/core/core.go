@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,20 @@ type Settings struct {
 func (s *Settings) TJ() *Settings { return s }
 
 func (s *Settings) TLS() bool { return len(s.TLSDomains) > 0 }
+
+// HostAllowlist is what middleware.TrustedHosts should accept: ALLOWED_HOSTS
+// plus TLS_DOMAINS, plus localhost in dev. Nil (any host) in test mode or when
+// ALLOWED_HOSTS contains "*".
+func (s *Settings) HostAllowlist() []string {
+	if s.Mode == ModeTest || slices.Contains(s.AllowedHosts, "*") {
+		return nil
+	}
+	hosts := slices.Concat(s.AllowedHosts, s.TLSDomains)
+	if s.Mode == ModeDev {
+		hosts = append(hosts, "localhost", "127.0.0.1", "::1")
+	}
+	return hosts
+}
 
 func (s *Settings) Subkey(purpose string) []byte {
 	k, err := hkdf.Key(sha256.New, []byte(s.SecretKey), nil, "tj "+purpose, 32)

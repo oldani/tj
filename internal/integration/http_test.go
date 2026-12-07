@@ -37,6 +37,18 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
+func TestRoutesOutsideCSRFGroup(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	c := tt.NewClient()
+	c.Header.Set("Origin", "https://hooks.example")
+	c.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if got := c.Post("/hooks/form", []byte("event=paid")).AssertStatus(http.StatusOK).Map()["event"]; got != "paid" {
+		t.Fatalf("event = %v", got)
+	}
+	c.Post("/api/posts", []byte("title=x")).AssertStatus(http.StatusUnsupportedMediaType)
+}
+
 func TestSettingsOnContext(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)

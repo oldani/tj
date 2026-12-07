@@ -40,7 +40,7 @@ main.go                 tj.New(settings.New), routes, commands, //go:embed all:w
 go.mod  package.json  vite.config.ts  tsconfig.json  oxlint.config.ts  .oxfmtrc.json  AGENTS.md
 Dockerfile  compose.yaml  .env  .env.example  .golangci.yml
 settings/settings.go    type Settings struct{ tj.Settings; …app fields }; settings.Get(c)
-routes/api.go           every route (api.Router)
+routes/routes.go        Register(ctx, r): middleware stack + every route (api.Router)
 handlers/<feature>.go   one file per feature; handlers/auth.go scaffolded
 commands/<cmd>.go       commands/users.go → users:set-password <email>
 db/<table>.go           model struct + query funcs (inline SQL)
@@ -65,7 +65,9 @@ storage/                local storage (gitignored)
 - **Code** (behavior): log level, access-token TTL (15m), session TTL (720h), max upload size, storage path, CSP override, server timeouts (read-header 5s, read 30s, write 60s, idle 120s), shutdown timeout 15s, JSON body limit 1 MB.
 
 ## 7. HTTP
-- Middleware order: recover → slog access log (no request ID) → trusted hosts → security headers → CORS → CSRF check → routes.
+- Middleware lives in `github.com/oldani/tj/middleware` and is wired by the app in `routes.Register`, not hidden in tj. `App.Routes(fn)` gets the root router and the boot context (`settings.Get(ctx)`); tests share the same function, so they run the same stack. App middleware is a plain `gin.HandlerFunc` on `r.Use` or a group.
+- Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)`; then the `/api` group adds `CSRF(s.CORSOrigins)`. Routes outside that group (webhooks) skip CSRF.
+- tj still owns the plumbing: request context (settings, pool, disk, logger), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
   - Trusted hosts: `ALLOWED_HOSTS` (localhost in dev), others → 400. `TRUSTED_PROXIES` controls client IP.
   - Security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (overridable), HSTS only with TLS.
   - CORS: off unless `CORS_ORIGINS` is set; credentials only for listed origins.

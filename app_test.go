@@ -51,6 +51,7 @@ func TestBootValidatesFinalSettings(t *testing.T) {
 		"short key": func(s *Settings) { s.SecretKey = "short" },
 		"empty key": func(s *Settings) { s.SecretKey = "" },
 		"no db":     func(s *Settings) { s.DatabaseURL = "" },
+		"bad cors":  func(s *Settings) { s.CORSOrigins = []string{"example.com"} },
 	} {
 		_, err := app.Boot(t.Context(), ModeTest, configure)
 		var envErr *EnvError

@@ -17,6 +17,7 @@ import (
 	"github.com/oldani/tj"
 	. "github.com/oldani/tj/api"
 	"github.com/oldani/tj/auth"
+	"github.com/oldani/tj/middleware"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/storage"
 	"github.com/oldani/tj/tjtest"
@@ -73,7 +74,20 @@ type credentials struct {
 	Password string `json:"password" binding:"required"`
 }
 
-func routes(r *Router) {
+func routes(ctx context.Context, root *Router) {
+	s := tj.SettingsOf[settings](ctx)
+	root.Use(
+		middleware.Recover,
+		middleware.AccessLog,
+		middleware.TrustedHosts(s.HostAllowlist()),
+		middleware.SecurityHeaders(s.CSP, s.TLS()),
+		middleware.CORS(s.CORSOrigins),
+	)
+	root.POST("/hooks/form", func(c *gin.Context) Response {
+		return OK(map[string]string{"event": c.PostForm("event")})
+	})
+	r := root.Group("/api", middleware.CSRF(s.CORSOrigins))
+
 	r.GET("/greeting", func(c *gin.Context) Response {
 		return OK(map[string]string{"greeting": tj.SettingsOf[settings](c).Greeting})
 	})

@@ -8,8 +8,6 @@ import (
 	"mime"
 	"net"
 	"net/http"
-	"runtime/debug"
-	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +20,9 @@ import (
 
 func init() { gin.SetMode(gin.ReleaseMode) }
 
+// Handler builds the HTTP handler. /health is registered before the app's
+// routes so it bypasses their middleware; signed files and the SPA fallback come
+// after, so root middleware covers them.
 func (i *Instance) Handler() (http.Handler, error) {
 	s := i.Settings
 	e := gin.New()
@@ -30,21 +31,16 @@ func (i *Instance) Handler() (http.Handler, error) {
 	if err := e.SetTrustedProxies(s.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}
-	csrf, err := csrfCheck(s.CORSOrigins)
-	if err != nil {
-		return nil, err
-	}
-	e.Use(recoverer, accessLog, trustedHosts(i.allowedHosts()), securityHeaders(s), cors(s.CORSOrigins), csrf)
 
 	e.GET("/health", i.health)
 	e.HEAD("/health", i.health)
-	e.GET(storage.SignedPath+"*key", signedFile)
 
-	r := api.NewRouter(e.Group("/api"))
+	r := api.NewRouter(&e.RouterGroup)
 	for _, fn := range i.app.routes {
-		fn(r)
+		fn(i.Ctx, r)
 	}
 
+	e.GET(storage.SignedPath+"*key", signedFile)
 	if i.app.frontend != nil {
 		spa, err := newSPA(i.app.frontend)
 		if err != nil {
@@ -66,18 +62,6 @@ func (i *Instance) Handler() (http.Handler, error) {
 
 const multipartOverhead = 1 << 20
 
-func (i *Instance) allowedHosts() []string {
-	s := i.Settings
-	if s.Mode == ModeTest || slices.Contains(s.AllowedHosts, "*") {
-		return nil
-	}
-	hosts := slices.Concat(s.AllowedHosts, s.TLSDomains)
-	if s.Mode == ModeDev {
-		hosts = append(hosts, "localhost", "127.0.0.1", "::1")
-	}
-	return hosts
-}
-
 func (i *Instance) health(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c, time.Second)
 	defer cancel()
@@ -95,132 +79,6 @@ func signedFile(c *gin.Context) {
 		return
 	}
 	api.File(key).Render(c)
-}
-
-func recoverer(c *gin.Context) {
-	defer func() {
-		p := recover()
-		if p == nil {
-			return
-		}
-		if err, ok := p.(error); ok && errors.Is(err, http.ErrAbortHandler) {
-			panic(p)
-		}
-		api.Log(c).ErrorContext(c, "panic", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
-		if !c.Writer.Written() {
-			api.Abort(http.StatusInternalServerError, "Server error.").Render(c)
-		}
-		c.Abort()
-	}()
-	c.Next()
-}
-
-func trustedHosts(allowed []string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		if allowed == nil || c.Request.URL.Path == "/health" || hostAllowed(c.Request.Host, allowed) {
-			c.Next()
-			return
-		}
-		api.Abort(http.StatusBadRequest, "Invalid host header.").Render(c)
-		c.Abort()
-	}
-}
-
-func hostAllowed(host string, allowed []string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	host = strings.ToLower(strings.Trim(host, "[]"))
-	for _, a := range allowed {
-		a = strings.ToLower(a)
-		if host == a || (strings.HasPrefix(a, ".") && (host == a[1:] || strings.HasSuffix(host, a))) {
-			return true
-		}
-	}
-	return false
-}
-
-func securityHeaders(s *Settings) gin.HandlerFunc {
-	csp := s.CSP
-	hsts := s.TLS()
-	return func(c *gin.Context) {
-		h := c.Writer.Header()
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		h.Set("X-Frame-Options", "DENY")
-		if csp != "" {
-			h.Set("Content-Security-Policy", csp)
-		}
-		if hsts {
-			h.Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
-		}
-		c.Next()
-	}
-}
-
-func cors(origins []string) gin.HandlerFunc {
-	return func(c *gin.Context) {
-		origin := c.GetHeader("Origin")
-		if len(origins) == 0 || origin == "" {
-			c.Next()
-			return
-		}
-		h := c.Writer.Header()
-		h.Add("Vary", "Origin")
-		if !slices.Contains(origins, origin) {
-			c.Next()
-			return
-		}
-		h.Set("Access-Control-Allow-Origin", origin)
-		h.Set("Access-Control-Allow-Credentials", "true")
-		if c.Request.Method == http.MethodOptions && c.GetHeader("Access-Control-Request-Method") != "" {
-			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE")
-			if reqHeaders := c.GetHeader("Access-Control-Request-Headers"); reqHeaders != "" {
-				h.Set("Access-Control-Allow-Headers", reqHeaders)
-			}
-			h.Set("Access-Control-Max-Age", "600")
-			c.AbortWithStatus(http.StatusNoContent)
-			return
-		}
-		c.Next()
-	}
-}
-
-// Runs without a session cookie too, to block login CSRF. Bearer requests are
-// exempt: browsers can't send that header cross-origin without a preflight.
-func csrfCheck(trusted []string) (gin.HandlerFunc, error) {
-	cop := http.NewCrossOriginProtection()
-	for _, o := range trusted {
-		if err := cop.AddTrustedOrigin(o); err != nil {
-			return nil, fmt.Errorf("CORS_ORIGINS: %w", err)
-		}
-	}
-	return func(c *gin.Context) {
-		r := c.Request
-		switch r.Method {
-		case http.MethodGet, http.MethodHead, http.MethodOptions:
-			c.Next()
-			return
-		}
-		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			c.Next()
-			return
-		}
-		if r.ContentLength != 0 {
-			ctype, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
-			if ctype != "application/json" && ctype != "multipart/form-data" {
-				api.Abort(http.StatusUnsupportedMediaType, "Content-Type must be application/json or multipart/form-data.").Render(c)
-				c.Abort()
-				return
-			}
-		}
-		if err := cop.Check(r); err != nil {
-			api.Abort(http.StatusForbidden, "Cross-origin request blocked.").Render(c)
-			c.Abort()
-			return
-		}
-		c.Next()
-	}, nil
 }
 
 func (i *Instance) serve(ctx context.Context) error {

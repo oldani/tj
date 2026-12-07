@@ -14,5 +14,5 @@ import (
 func TestMain(m *testing.M) { tjtest.Main(m, app) }
 
 func app() *tj.App {
-	return tj.New(settings.New).Migrations(db.Migrations).Routes(routes.API)
+	return tj.New(settings.New).Migrations(db.Migrations).Routes(routes.Register)
 }

@@ -6,10 +6,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/lmittmann/tint"
-
-	"github.com/oldani/tj/internal/core"
 )
 
 func newLogger(mode Mode, level slog.Level) *slog.Logger {
@@ -25,29 +22,4 @@ func newLogger(mode Mode, level slog.Level) *slog.Logger {
 
 func textLogger(w io.Writer, level slog.Level, color bool) *slog.Logger {
 	return slog.New(tint.NewTextHandler(w, &tint.Options{Level: level, TimeFormat: time.TimeOnly, NoColor: !color}))
-}
-
-func accessLog(c *gin.Context) {
-	if c.Request.URL.Path == "/health" {
-		c.Next()
-		return
-	}
-	start := time.Now()
-	c.Next()
-
-	status := c.Writer.Status()
-	attrs := []slog.Attr{
-		slog.String("method", c.Request.Method),
-		slog.String("path", c.Request.URL.Path),
-		slog.Int("status", status),
-		slog.Duration("duration", time.Since(start)),
-	}
-	if id, ok := core.UserID(c.Request.Context()); ok {
-		attrs = append(attrs, slog.String("user_id", id.String()))
-	}
-	level := slog.LevelInfo
-	if status >= 500 {
-		level = slog.LevelError
-	}
-	core.Logger(c).LogAttrs(c, level, "request", attrs...)
 }
