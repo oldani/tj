@@ -2,9 +2,10 @@
 
 **Status: done** (d01e396 … cacd820, one commit per step). Changes from the plan:
 - `AssertInvalid` doesn't check the status, so it also works for 400s from `BindQuery`.
-- JSON number fields also accept numbers sent as text (`"12"`), as forms do.
-  This makes the `,string` option unnecessary, and the type-error hook can keep
-  going past every mismatch.
+- JSON values decode exactly as json/v2 decodes them (the review reverted an
+  early "numbers as text" leniency). The type-error hook decodes scalars with
+  `json.Unmarshal`. Inputs with `,string` or `format:` options fall back to
+  plain json/v2 and report the first error.
 - The engine-level `Limit` caps every body, not only multipart. Raw readers
   such as webhooks are now limited to `MaxBodySize` unless a group raises it.
 - Added `Some(v)` to build a set `Optional`.

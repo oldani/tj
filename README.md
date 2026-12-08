@@ -180,7 +180,8 @@ otherwise. Form and multipart bodies bind by the same `json` names as JSON
 (`author[name]`, `items[0][qty]`, `tags[]`), read only the body (never the
 query string), and convert text to the field's type (`on` → `true`). Every
 field with the wrong type is reported at once ("The id field must be a valid
-UUID."); numbers sent as text (`"12"`) fill number fields.
+UUID."); JSON values otherwise decode exactly as `encoding/json/v2` decodes
+them.
 
 Before validation, `Bind` trims every string except fields whose name contains
 `password`, and turns a blank `*string` into `nil`, so `required` rejects

@@ -14,6 +14,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -55,7 +56,11 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 		}
 		decodeForm(in, r.PostForm, nil, errs)
 	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
-		if err := json.UnmarshalRead(r.Body, in, json.WithUnmarshalers(collectTypeErrors(errs))); err != nil {
+		var opts []json.Options
+		if !hasValueOptions(errs.root) {
+			opts = append(opts, json.WithUnmarshalers(collectTypeErrors(errs)))
+		}
+		if err := json.UnmarshalRead(r.Body, in, opts...); err != nil {
 			return decodeError(err, errs)
 		}
 	default:
@@ -165,54 +170,31 @@ func collectTypeErrors(errs *fieldErrors) *json.Unmarshalers {
 		if dec.StackDepth() == 0 {
 			return errors.ErrUnsupported
 		}
+		t := reflect.TypeOf(v).Elem()
 		kind := dec.PeekKind()
-		if kind == 'n' {
-			return errors.ErrUnsupported
-		}
-		ptr := reflect.TypeOf(v)
-		t := ptr.Elem()
-		if deref(t) == uploadType {
+		if deref(t) == uploadType && kind != 'n' {
 			return skipTypeError(dec, errs, t)
 		}
-		custom := ptr.Implements(jsonUnmarshaler) || ptr.Implements(jsonUnmarshalerFrom)
-		if tu, ok := v.(encoding.TextUnmarshaler); ok && (!custom || t == timeType) {
-			if kind != '"' {
-				return skipTypeError(dec, errs, t)
+		switch kind {
+		case '{', '[':
+			if jsonContainerFits(kind, t) {
+				return errors.ErrUnsupported
 			}
-			tok, err := dec.ReadToken()
-			if err != nil {
+			return skipTypeError(dec, errs, t)
+		}
+		raw, err := dec.ReadValue()
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, v); err != nil {
+			var sem *json.SemanticError
+			if !errors.As(err, &sem) {
 				return err
 			}
-			if err := tu.UnmarshalText([]byte(tok.String())); err != nil {
-				errs.typeError(pointerPath(dec.StackPointer()), t)
-			}
-			return nil
+			errs.typeError(pointerPath(dec.StackPointer()), t)
 		}
-		if !custom && kind == '"' && isNumber(t) {
-			tok, err := dec.ReadToken()
-			if err != nil {
-				return err
-			}
-			if !setScalar(reflect.ValueOf(v).Elem(), strings.TrimSpace(tok.String())) {
-				errs.typeError(pointerPath(dec.StackPointer()), t)
-			}
-			return nil
-		}
-		if custom || jsonCompatible(kind, deref(t)) {
-			return errors.ErrUnsupported
-		}
-		return skipTypeError(dec, errs, t)
+		return nil
 	})
-}
-
-func isNumber(t reflect.Type) bool {
-	switch t.Kind() {
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return true
-	}
-	return false
 }
 
 func skipTypeError(dec *jsontext.Decoder, errs *fieldErrors, t reflect.Type) error {
@@ -223,30 +205,66 @@ func skipTypeError(dec *jsontext.Decoder, errs *fieldErrors, t reflect.Type) err
 	return nil
 }
 
-func jsonCompatible(kind jsontext.Kind, t reflect.Type) bool {
-	if reflect.PointerTo(t).Implements(textUnmarshaler) || reflect.PointerTo(t).Implements(jsonUnmarshaler) ||
-		reflect.PointerTo(t).Implements(jsonUnmarshalerFrom) {
-		return true
+func jsonContainerFits(kind jsontext.Kind, t reflect.Type) bool {
+	for {
+		pt := reflect.PointerTo(t)
+		if pt.Implements(jsonUnmarshaler) || pt.Implements(jsonUnmarshalerFrom) {
+			return true
+		}
+		if t.Kind() != reflect.Pointer {
+			break
+		}
+		t = t.Elem()
 	}
 	switch t.Kind() {
 	case reflect.Interface:
 		return true
-	case reflect.String:
-		return kind == '"'
-	case reflect.Bool:
-		return kind == 't' || kind == 'f'
-	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
-		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
-		reflect.Float32, reflect.Float64:
-		return kind == '0'
-	case reflect.Slice:
-		return kind == '[' || kind == '"' && t.Elem().Kind() == reflect.Uint8
-	case reflect.Array:
+	case reflect.Slice, reflect.Array:
 		return kind == '['
 	case reflect.Map, reflect.Struct:
 		return kind == '{'
 	}
-	return true
+	return false
+}
+
+var valueOptions sync.Map
+
+func hasValueOptions(t reflect.Type) bool {
+	if t == nil {
+		return false
+	}
+	if v, ok := valueOptions.Load(t); ok {
+		return v.(bool)
+	}
+	found := scanValueOptions(t, map[reflect.Type]bool{})
+	valueOptions.Store(t, found)
+	return found
+}
+
+func scanValueOptions(t reflect.Type, seen map[reflect.Type]bool) bool {
+	t = deref(t)
+	if seen[t] {
+		return false
+	}
+	seen[t] = true
+	switch t.Kind() {
+	case reflect.Slice, reflect.Array, reflect.Map:
+		return scanValueOptions(t.Elem(), seen)
+	case reflect.Struct:
+		for i := range t.NumField() {
+			sf := t.Field(i)
+			_, opts, _ := strings.Cut(sf.Tag.Get("json"), ",")
+			for opt := range strings.SplitSeq(opts, ",") {
+				if opt == "string" || strings.HasPrefix(opt, "format:") {
+					return true
+				}
+			}
+			if scanValueOptions(sf.Type, seen) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func pointerPath(p jsontext.Pointer) string {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"net/http"
 	"reflect"
@@ -73,14 +74,15 @@ func TestBindJSONCollectsEveryTypeError(t *testing.T) {
 		"items.1.qty": {"The items.1.qty field must be an integer."},
 		"items.2.qty": {"The items.2.qty field must be greater than or equal to 1."},
 		"meta":        {"The meta field must be an object."},
+		"quoted":      {"The quoted field must be an integer."},
 	}
 	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, want) {
 		t.Fatalf("%d %v", code, body.Errors)
 	}
-	if body.Message != "The title field must be a string. (and 10 more errors)" {
+	if body.Message != "The title field must be a string. (and 11 more errors)" {
 		t.Errorf("message = %q", body.Message)
 	}
-	if in.Quoted != 12 || string(in.Data) != "hi" || in.Items[0].Qty != 1 || in.Tags[0] != "ok" {
+	if string(in.Data) != "hi" || in.Items[0].Qty != 1 || in.Tags[0] != "ok" {
 		t.Errorf("valid fields not decoded: %+v", in)
 	}
 }
@@ -116,6 +118,85 @@ func TestLabels(t *testing.T) {
 		"lines.0.note": {"The line note field is required."},
 	}
 	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, want) {
+		t.Fatalf("%d %v", code, body.Errors)
+	}
+}
+
+type compatItem struct {
+	SKU string `json:"sku"`
+	Qty uint8  `json:"qty"`
+}
+
+type compatInput struct {
+	Bytes  [2]byte                `json:"bytes"`
+	Blob   []byte                 `json:"blob"`
+	Big    int64                  `json:"big"`
+	Float  float32                `json:"float"`
+	Ptr    *int                   `json:"ptr"`
+	PtrPtr **string               `json:"ptrPtr"`
+	ID     uuid.UUID              `json:"id"`
+	At     time.Time              `json:"at"`
+	Opt    Optional[int]          `json:"opt"`
+	Items  []compatItem           `json:"items"`
+	Fixed  [2]compatItem          `json:"fixed"`
+	Map    map[string][]int       `json:"map"`
+	Any    any                    `json:"any"`
+	Raw    jsontext.Value         `json:"raw"`
+	Nested map[string]*compatItem `json:"nested"`
+}
+
+func TestBindJSONMatchesStandardDecoding(t *testing.T) {
+	for _, doc := range []string{
+		`{}`,
+		`{"bytes":"aGk=","blob":"aGVsbG8=","big":9007199254740993,"float":1.5,"ptr":7,"ptrPtr":"x"}`,
+		`{"id":"01937b4e-0000-7000-8000-000000000000","at":"2024-02-29T09:30:00-05:00","opt":3}`,
+		`{"items":[{"sku":"A","qty":255}],"fixed":[{"sku":"B"},{"qty":2}],"map":{"a":[1,2]},"any":{"x":[1,"y",null]}}`,
+		`{"raw":{"keep":[1,2]},"nested":{"a":{"qty":1},"b":null},"ptr":null}`,
+	} {
+		var want, got compatInput
+		if err := json.Unmarshal([]byte(doc), &want); err != nil {
+			t.Fatalf("%s: standard: %v", doc, err)
+		}
+		if code, body := bindJSON(t, doc, &got); code != http.StatusOK {
+			t.Fatalf("%s: %d %v", doc, code, body.Errors)
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s:\n got  %+v\n want %+v", doc, got, want)
+		}
+	}
+}
+
+func TestBindJSONCollectsPastOverflow(t *testing.T) {
+	var in struct {
+		N     int        `json:"n"`
+		Small uint8      `json:"small"`
+		Frac  int        `json:"frac"`
+		S     string     `json:"s"`
+		Items []jsonItem `json:"items"`
+	}
+	code, body := bindJSON(t, `{"n":1e400,"small":256,"frac":1.5,"s":5,"items":[{"qty":-1e999}]}`, &in)
+	want := map[string][]string{
+		"n":           {"The n field must be an integer."},
+		"small":       {"The small field must be an integer."},
+		"frac":        {"The frac field must be an integer."},
+		"s":           {"The s field must be a string."},
+		"items.0.qty": {"The items.0.qty field must be an integer."},
+	}
+	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, want) {
+		t.Fatalf("%d %v", code, body.Errors)
+	}
+}
+
+func TestBindJSONKeepsValueOptions(t *testing.T) {
+	var in struct {
+		Count int    `json:"count,string"`
+		Name  string `json:"name"`
+	}
+	if code, body := bindJSON(t, `{"count":"12","name":"x"}`, &in); code != http.StatusOK || in.Count != 12 {
+		t.Fatalf("%d %v %+v", code, body.Errors, in)
+	}
+	code, body := bindJSON(t, `{"count":"x","name":5}`, &in)
+	if code != http.StatusUnprocessableEntity || len(body.Errors) != 1 {
 		t.Fatalf("%d %v", code, body.Errors)
 	}
 }
