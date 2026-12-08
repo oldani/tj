@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -65,7 +66,7 @@ func TestValidateHook(t *testing.T) {
 func TestValidateHookInQueryIs400(t *testing.T) {
 	var in booking
 	w := bindQuery(t, "kind=http&target=x", &in)
-	if w.Code != http.StatusBadRequest || in.calls != 1 {
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "must be a URL") {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

@@ -88,3 +88,52 @@ func TestBindQueryRequiredIs400(t *testing.T) {
 		t.Fatalf("%d %s %+v", w.Code, w.Body, cb)
 	}
 }
+
+func TestBindQueryNeverWritesThroughDefaults(t *testing.T) {
+	price := 10.0
+	f := productFilters{Page: 1, MaxPrice: &price}
+	if w := bindQuery(t, "maxPrice=-1", &f); w.Code != http.StatusOK || f.MaxPrice != &price || price != 10 {
+		t.Fatalf("%d maxPrice=%v default=%v", w.Code, *f.MaxPrice, price)
+	}
+	f = productFilters{Page: 1, MaxPrice: &price}
+	if w := bindQuery(t, "maxPrice=20", &f); w.Code != http.StatusOK || *f.MaxPrice != 20 || price != 10 {
+		t.Fatalf("%d maxPrice=%v default=%v", w.Code, *f.MaxPrice, price)
+	}
+
+	var in struct {
+		Q    *string  `json:"q"`
+		Tags []string `json:"tags"`
+	}
+	q, tags := " keep ", []string{" a "}
+	in.Q, in.Tags = &q, tags
+	if w := bindQuery(t, "", &in); w.Code != http.StatusOK || *in.Q != " keep " || tags[0] != " a " {
+		t.Fatalf("%d defaults normalized in place: %q %q", w.Code, *in.Q, tags)
+	}
+}
+
+type priceRange struct {
+	Min int `json:"min" binding:"gte=0"`
+	Max int `json:"max" binding:"gtefield=Min"`
+}
+
+func TestBindQueryCrossFieldRulesSeeFinalValues(t *testing.T) {
+	r := priceRange{Min: 10, Max: 100}
+	if w := bindQuery(t, "max=5", &r); w.Code != http.StatusOK || r != (priceRange{Min: 10, Max: 100}) {
+		t.Fatalf("%d %+v", w.Code, r)
+	}
+	r = priceRange{Min: 10, Max: 100}
+	if w := bindQuery(t, "min=50&max=60", &r); w.Code != http.StatusOK || r != (priceRange{Min: 50, Max: 60}) {
+		t.Fatalf("%d %+v", w.Code, r)
+	}
+	r = priceRange{Min: 10, Max: 100}
+	if w := bindQuery(t, "min=500", &r); w.Code != http.StatusOK || r != (priceRange{Min: 10, Max: 100}) {
+		t.Fatalf("%d %+v", w.Code, r)
+	}
+}
+
+func TestBindQueryRequiredFailureLeavesInputUntouched(t *testing.T) {
+	cb := oauthCallback{Next: "/home"}
+	if w := bindQuery(t, "next=/other", &cb); w.Code != http.StatusBadRequest || cb.Next != "/home" {
+		t.Fatalf("%d %+v", w.Code, cb)
+	}
+}

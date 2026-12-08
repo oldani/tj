@@ -236,8 +236,9 @@ set value.
 `BindQuery(c, &in)` reads only the query string, with the same names, types
 and trimming. It is lenient for list and search pages: a parameter that
 doesn't convert or fails its rules is dropped and the field keeps the value
-it had before (`f := Filters{Page: 1}`). Only a field tagged `required` fails,
-with a 400 in the usual `{message, errors}` shape:
+it had before (`f := Filters{Page: 1}`); rules, including cross-field ones,
+see the final values. Only a field tagged `required` fails, with a 400 in the
+usual `{message, errors}` shape:
 
 ```go
 type Filters struct {
