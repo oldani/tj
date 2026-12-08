@@ -160,9 +160,14 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 		if v.Type().Key().Kind() != reflect.String {
 			return
 		}
-		if v.IsNil() {
-			v.Set(reflect.MakeMap(v.Type()))
+		m := reflect.MakeMap(v.Type())
+		if !v.IsNil() {
+			iter := v.MapRange()
+			for iter.Next() {
+				m.SetMapIndex(iter.Key(), iter.Value())
+			}
 		}
+		v.Set(m)
 		for _, k := range slices.Sorted(maps.Keys(n.children)) {
 			e := reflect.New(v.Type().Elem()).Elem()
 			decodeNode(n.children[k], e, joinPath(path, k), errs)

@@ -99,7 +99,8 @@ storage/                local storage (gitignored)
 ## 8. Handlers — `github.com/oldani/tj/api` (dot-imported; whitelisted in `.golangci.yml`)
 - Signature: `func(c *gin.Context) Response`. Registered on `api.Router` (wraps `*gin.RouterGroup`; `Group`/`Use` pass through; `.Gin()` for raw handlers).
 - Responses: `OK(v)`, `Created(v)`, `NoContent()`, `Fail(Errors)`, `Abort(status, msg ...string)` (default msg = status text), `Error(err)`, `File(key)`, `Download(key, name)`. Returning `nil` = response already written (streaming, SSE).
-- Also exported: `Bind`, `Errors`, `Log(c)`, `ParamUUID(c, name)` (a malformed ID → 404, like a missing row, so the ID format isn't an error case).
+- Query strings: `BindQuery(c, &in)` uses the same decoder and trimming on `URL.Query()` only. Lenient: a parameter that fails to convert or validate is dropped and its top-level field reset to the value it had before binding; only fields whose rules start with `required` (before `dive`) fail, with 400.
+- Also exported: `Bind`, `BindQuery`, `Errors`, `Log(c)`, `ParamUUID(c, name)` (a malformed ID → 404, like a missing row, so the ID format isn't an error case).
 - Input: explicit `if res := Bind(c, &in); res != nil { return res }`. JSON is decoded with json/v2; form and multipart bodies with tj's form decoder, by `json` names (`a[b]`, `items[0][x]`, `tags[]`), body only, collecting every conversion error. Strings are then trimmed (except fields named `*password*` and `transform:"raw"`), blank `*string` → `nil`, and `transform:"lower|upper"` applied, before validation with Gin's validator; a field that failed to convert skips its rules.
 - Validation messages: Laravel-style English (`The title field is required.`) for common rules; apps can register custom rules + messages. Keys are JSON paths (`author.name`, `items.0.qty`).
 - Error bodies:

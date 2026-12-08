@@ -41,7 +41,9 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   `Error(err)` (no rows → 404, unique violation → 409, anything else → logged 500).
   Input structs are separate from models. `Bind` trims strings (not
   passwords) and turns blank `*string` into `nil`; add `transform:"lower"` to
-  fields such as emails that are stored normalized. Read IDs from the path with
+  fields such as emails that are stored normalized. Read filters with
+  `f := Filters{Page: 1}; if res := BindQuery(c, &f); res != nil { return res }`
+  (bad optional parameters are dropped; `required` ones give 400). Read IDs from the path with
   `id, res := ParamUUID(c, "id")` (404 when malformed).
 - **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
   the context, which carries the pool or the current transaction. Structs match

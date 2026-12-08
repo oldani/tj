@@ -177,7 +177,26 @@ Before validation, `Bind` trims every string except fields whose name contains
 `password`, and turns a blank `*string` into `nil`, so `required` rejects
 `"   "`. Tag a string field (or a slice or map of strings) with
 `transform:"lower"` or `transform:"upper"` to change its case, or
-`transform:"raw"` to keep its whitespace. For uploads, `FormFile(c, field)` returns the file or a 413/422
+`transform:"raw"` to keep its whitespace.
+
+`BindQuery(c, &in)` reads only the query string, with the same names, types
+and trimming. It is lenient for list and search pages: a parameter that
+doesn't convert or fails its rules is dropped and the field keeps the value
+it had before (`f := Filters{Page: 1}`). Only a field tagged `required` fails,
+with a 400 in the usual `{message, errors}` shape:
+
+```go
+type Filters struct {
+	Q      string `json:"q"`
+	Page   int    `json:"page"   binding:"min=1"`
+	Status string `json:"status" binding:"omitempty,oneof=active archived"`
+}
+
+f := Filters{Page: 1}
+if res := BindQuery(c, &f); res != nil {
+	return res
+}
+``` For uploads, `FormFile(c, field)` returns the file or a 413/422
 response, then `storage.PutFile` stores it. `ParamUUID(c, "id")` parses a
 route parameter and answers 404 when it isn't a UUID.
 

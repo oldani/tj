@@ -56,20 +56,29 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 
 func check(in any, errs *fieldErrors) Response {
 	normalize(in)
-	if err := binding.Validator.ValidateStruct(in); err != nil {
-		var verrs validator.ValidationErrors
-		if !errors.As(err, &verrs) {
-			return Error(err)
-		}
-		for _, fe := range verrs {
-			field := fieldPath(fe.Namespace())
-			if !errs.hasPrefix(field) {
-				errs.add(field, messageFor(fe, field))
-			}
-		}
+	if err := validate(in, errs); err != nil {
+		return Error(err)
 	}
 	if !errs.empty() {
 		return JSON(http.StatusUnprocessableEntity, errs.errs.body(errs.order))
+	}
+	return nil
+}
+
+func validate(in any, errs *fieldErrors) error {
+	err := binding.Validator.ValidateStruct(in)
+	if err == nil {
+		return nil
+	}
+	var verrs validator.ValidationErrors
+	if !errors.As(err, &verrs) {
+		return err
+	}
+	for _, fe := range verrs {
+		field := fieldPath(fe.Namespace())
+		if !errs.hasPrefix(field) {
+			errs.add(field, messageFor(fe, field))
+		}
 	}
 	return nil
 }
