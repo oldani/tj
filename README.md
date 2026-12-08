@@ -139,7 +139,7 @@ that take cross-site form posts (webhooks) by pattern, e.g.
 middleware. The CSRF check covers every unsafe request without a bearer
 token — including login and registration, which have no cookie yet: the body
 must be JSON or multipart and the request same-origin (or a CORS origin).
-Multipart bodies are capped at `MaxUploadSize` before anything parses them. `/health` pings the database. The API lives under `/api`; everything else
+Multipart bodies are capped at `MaxUploadSize` (plus 1 MiB) before anything parses them. `/health` pings the database. The API lives under `/api`; everything else
 is the SPA (HTML navigations get `index.html`, `/assets/*` is immutable, `.br`/`.gz`
 siblings are served by `Accept-Encoding`); API-only apps answer unknown paths
 with a JSON 404. With `TLS_DOMAINS` set, Let's Encrypt certificates come from
@@ -167,11 +167,20 @@ func Create(c *gin.Context) Response {
 }
 ```
 
+Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
+`Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
+the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
+`ParamUUID(c, "id")` parses a route parameter and answers 404 when it isn't a
+UUID.
+
+#### Input
+
 `Bind` requires `application/json` (or a form media type) and answers 415
 otherwise. Form and multipart bodies bind by the same `json` names as JSON
 (`author[name]`, `items[0][qty]`, `tags[]`), read only the body (never the
-query string), convert text to the field's type (`on` → `true`) and report
-every field that doesn't convert at once.
+query string), and convert text to the field's type (`on` → `true`). Every
+field with the wrong type is reported at once ("The id field must be a valid
+UUID."); numbers sent as text (`"12"`) fill number fields.
 
 Before validation, `Bind` trims every string except fields whose name contains
 `password`, and turns a blank `*string` into `nil`, so `required` rejects
@@ -179,31 +188,11 @@ Before validation, `Bind` trims every string except fields whose name contains
 `transform:"lower"` or `transform:"upper"` to change its case, or
 `transform:"raw"` to keep its whitespace.
 
-`BindQuery(c, &in)` reads only the query string, with the same names, types
-and trimming. It is lenient for list and search pages: a parameter that
-doesn't convert or fails its rules is dropped and the field keeps the value
-it had before (`f := Filters{Page: 1}`). Only a field tagged `required` fails,
-with a 400 in the usual `{message, errors}` shape:
+Rules are `binding:"…"` tags (go-playground) with Laravel-style messages keyed
+by JSON path. `label:"email address"` renames a field in its messages and in
+messages of fields that compare with it (`eqfield`, `required_with`, …). Add
+rules with `api.RegisterRule` and wording with `api.RegisterMessage`.
 
-```go
-type Filters struct {
-	Q      string `json:"q"`
-	Page   int    `json:"page"   binding:"min=1"`
-	Status string `json:"status" binding:"omitempty,oneof=active archived"`
-}
-
-f := Filters{Page: 1}
-if res := BindQuery(c, &f); res != nil {
-	return res
-}
-``` For uploads, `FormFile(c, field)` returns the file or a 413/422
-response, then `storage.PutFile` stores it. `ParamUUID(c, "id")` parses a
-route parameter and answers 404 when it isn't a UUID.
-
-Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
-`Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
-the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
-Add rules with `api.RegisterRule` and wording with `api.RegisterMessage`.
 For checks tags can't express (conditional rules, limits that depend on the
 user, lookups), give the input a `Validate` method. `Bind` and `BindQuery` call
 it only after the tag rules pass, so it never sees malformed input. Errors it
@@ -222,11 +211,51 @@ func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
 }
 ```
 
-A JSON body reports every field with the wrong type at once ("The id field
-must be a valid UUID."), and numbers sent as text (`"12"`) fill number fields.
-`label:"email address"` renames a field in its messages and in messages of
-fields that compare with it (`eqfield`, `required_with`, …); error keys stay
-JSON paths.
+`BindQuery(c, &in)` reads only the query string, with the same names, types
+and trimming. It is lenient for list and search pages: a parameter that
+doesn't convert or fails its rules is dropped and the field keeps the value
+it had before (`f := Filters{Page: 1}`). Only a field tagged `required` fails,
+with a 400 in the usual `{message, errors}` shape:
+
+```go
+type Filters struct {
+	Q      string `json:"q"`
+	Page   int    `json:"page"   binding:"min=1"`
+	Status string `json:"status" binding:"omitempty,oneof=active archived"`
+}
+
+f := Filters{Page: 1}
+if res := BindQuery(c, &f); res != nil {
+	return res
+}
+```
+
+#### Uploads
+
+Declare files on the input struct and bind a multipart body with `Bind`:
+
+```go
+type UpdateProfile struct {
+	Avatar *Upload   `json:"avatar" binding:"required,image,maxsize=2MB"`
+	Resume *Upload   `json:"resume" binding:"omitempty,mimes=pdf"`
+	Photos []*Upload `json:"photos" binding:"max=5,dive,image,maxsize=5MB"`
+}
+
+key, err := in.Avatar.Store(c, "avatars") // "avatars/<uuidv7>.png"
+```
+
+- A `*Upload` is `nil` when no file was sent; `[]*Upload` takes `photos` or
+  `photos[]`. A JSON body can't fill one ("must be a file").
+- `ContentType()` and `Extension()` come from the file's bytes
+  (`http.DetectContentType`), never from its name; unknown types are
+  `application/octet-stream` and `""`. `Name` is the client's base name — never
+  use it in a key. `Open()` reads the file.
+- Rules: `image` (JPEG, PNG, GIF, WebP, BMP; never SVG), `mimes=pdf png video/*`
+  (sniffed extension or type), `maxsize=2MB` / `minsize=10KB` (B, KB, MB, GB).
+- `Store(c, dir)` writes under a random UUIDv7 name with the sniffed
+  extension, so `File`/`Download` serve the right Content-Type; `StoreAs(c, key)`
+  picks the key. Both refuse files over `MaxUploadSize` (413).
+- Files over 8 MiB spill to temp files, removed after the request.
 
 ### Data — `tj/pg`
 
@@ -247,7 +276,7 @@ issued stay valid until they expire. Refresh rotation, reuse detection and
 
 ### Storage — `tj/storage`
 
-`Put`, `PutFile` (enforces the upload limit), `Get`, `Delete`, `Exists`, `URL`.
+`Put`, `Get`, `Delete`, `Exists`, `URL`. Store uploads with `Upload.Store`.
 Local disk goes through `os.Root` with signed tj URLs; S3-compatible buckets use
 presigned URLs.
 

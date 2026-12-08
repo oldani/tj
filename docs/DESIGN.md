@@ -101,7 +101,8 @@ storage/                local storage (gitignored)
 - Responses: `OK(v)`, `Created(v)`, `NoContent()`, `Fail(Errors)`, `Abort(status, msg ...string)` (default msg = status text), `Error(err)`, `File(key)`, `Download(key, name)`. Returning `nil` = response already written (streaming, SSE).
 - Hook: an input with `Validate(c *gin.Context, errs Errors) error` is called by `Bind`/`BindQuery` only after tags pass (expensive checks never see malformed input). tj supplies `errs` (no typed-nil trap); added errors → 422/400 after tag errors; a returned error → `Error(err)`.
 - Query strings: `BindQuery(c, &in)` uses the same decoder and trimming on `URL.Query()` only. Lenient: a parameter that fails to convert or validate is dropped and its top-level field reset to the value it had before binding; only fields whose rules start with `required` (before `dive`) fail, with 400.
-- Also exported: `Bind`, `BindQuery`, `Errors`, `Log(c)`, `ParamUUID(c, name)` (a malformed ID → 404, like a missing row, so the ID format isn't an error case).
+- Uploads: `*Upload` / `[]*Upload` fields, filled only from multipart files (a JSON value is a type error). Content type and extension are sniffed from the first 512 bytes. Rules `image` (no SVG), `mimes=…` (extension, type or `type/*`), `maxsize`/`minsize` with units. Gin's `MaxMultipartMemory` is 8 MiB; bigger files spill to temp files. Replaces `FormFile` and `storage.PutFile`.
+- Also exported: `Bind`, `BindQuery`, `Upload`, `Errors`, `Log(c)`, `ParamUUID(c, name)` (a malformed ID → 404, like a missing row, so the ID format isn't an error case).
 - Input: explicit `if res := Bind(c, &in); res != nil { return res }`. JSON is decoded with json/v2; form and multipart bodies with tj's form decoder, by `json` names (`a[b]`, `items[0][x]`, `tags[]`), body only, collecting every conversion error. Strings are then trimmed (except fields named `*password*` and `transform:"raw"`), blank `*string` → `nil`, and `transform:"lower|upper"` applied, before validation with Gin's validator; a field that failed to convert skips its rules.
 - Validation messages: Laravel-style English (`The title field is required.`) for common rules; apps can register custom rules + messages. Keys are JSON paths (`author.name`, `items.0.qty`). `label:"…"` replaces the humanized name in `:attribute` and in `:param` of field comparisons. JSON type errors are collected for every field (a `json.WithUnmarshalers` hook skips mismatched values and decodes text unmarshalers itself); numbers sent as strings fill number fields, as in forms. `uuid.UUID` and `time.Time` errors name the expected format.
 - Error bodies:
@@ -130,7 +131,7 @@ storage/                local storage (gitignored)
 - Out: email verification, SMTP, lockout, roles.
 
 ## 11. Storage — `github.com/oldani/tj/storage`
-- `Put(c, key, r)`, `Get(c, key)`, `Delete`, `Exists`, `URL(c, key, ttl)`, `PutFile(c, key, *multipart.FileHeader)` (enforces max size).
+- `Put(c, key, r)`, `Get(c, key)`, `Delete`, `Exists`, `URL(c, key, ttl)`. Uploads are `*api.Upload` fields bound by `Bind`; `Upload.Store(c, dir)` writes `dir/<uuidv7>.<sniffed ext>` (never the client's name) and `StoreAs(c, key)` a chosen key, both enforcing `MaxUploadSize`.
 - Drivers: local disk (`os.Root`, signed tj URLs) or S3-compatible (presigned URLs). Disk found through the context.
 - Keys only; no metadata table. Serving via `api.File` / `api.Download`; served files get `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` so uploaded HTML or SVG can't run scripts on the app origin.
 - S3 `Put` spools non-seekable readers to a temp file: the SDK only signs seekable bodies.

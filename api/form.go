@@ -127,6 +127,15 @@ func joinPath(base, name string) string {
 }
 
 func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
+	if v.Type() == uploadPtrType {
+		switch s, _ := n.leaf(); {
+		case len(n.files) > 0:
+			v.Set(reflect.ValueOf(newUpload(n.files[len(n.files)-1])))
+		case s != "" || len(n.children) > 0:
+			errs.typeError(path, v.Type())
+		}
+		return
+	}
 	if v.Kind() == reflect.Pointer {
 		if !n.hasData() {
 			return
@@ -354,6 +363,11 @@ func jsonName(sf reflect.StructField) (name string, inline, ok bool) {
 	}
 	return name, false, true
 }
+
+var (
+	uploadType    = reflect.TypeFor[Upload]()
+	uploadPtrType = reflect.TypeFor[*Upload]()
+)
 
 func typeMessage(attr string, t reflect.Type) string {
 	if kind := typeName(t); kind != "" {

@@ -46,7 +46,10 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   (bad optional parameters are dropped; `required` ones give 400). Checks tags
   can't express (conditional, per-user, database lookups) go in a
   `func (in *X) Validate(c *gin.Context, errs Errors) error` method on the
-  input; it runs only after the tags pass. Read IDs from the path with
+  input; it runs only after the tags pass. Uploads are `*Upload` fields
+  (`binding:"required,image,maxsize=2MB"`); store them with
+  `key, err := in.Avatar.Store(c, "avatars")`, never under the client's
+  file name. Read IDs from the path with
   `id, res := ParamUUID(c, "id")` (404 when malformed).
 - **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
   the context, which carries the pool or the current transaction. Structs match

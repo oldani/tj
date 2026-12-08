@@ -119,23 +119,6 @@ func readError(err error) Response {
 	return Abort(http.StatusBadRequest, "The request body could not be read.")
 }
 
-func FormFile(c *gin.Context, field string) (*multipart.FileHeader, Response) {
-	fh, err := c.FormFile(field)
-	var tooLarge *http.MaxBytesError
-	switch {
-	case errors.As(err, &tooLarge):
-		return nil, Abort(http.StatusRequestEntityTooLarge)
-	case errors.Is(err, http.ErrMissingFile) || errors.Is(err, http.ErrNotMultipart):
-		return nil, Fail(Errors{field: {"The " + attribute(field) + " field is required."}})
-	case err != nil:
-		return nil, Abort(http.StatusBadRequest, "The request body could not be read.")
-	}
-	if fh.Size > core.From(c).MaxUploadSize {
-		return nil, Abort(http.StatusRequestEntityTooLarge)
-	}
-	return fh, nil
-}
-
 func decodeError(err error, errs *fieldErrors) Response {
 	var tooLarge *http.MaxBytesError
 	var syn *jsontext.SyntacticError
@@ -179,6 +162,9 @@ func collectTypeErrors(errs *fieldErrors) *json.Unmarshalers {
 		}
 		ptr := reflect.TypeOf(v)
 		t := ptr.Elem()
+		if deref(t) == uploadType {
+			return skipTypeError(dec, errs, t)
+		}
 		custom := ptr.Implements(jsonUnmarshaler) || ptr.Implements(jsonUnmarshalerFrom)
 		if tu, ok := v.(encoding.TextUnmarshaler); ok && (!custom || t == timeType) {
 			if kind != '"' {
@@ -290,6 +276,8 @@ func typeName(t reflect.Type) string {
 		return "a valid UUID"
 	case timeType:
 		return "a valid RFC 3339 date and time"
+	case uploadType:
+		return "a file"
 	}
 	if reflect.PointerTo(t).Implements(textUnmarshaler) {
 		return ""

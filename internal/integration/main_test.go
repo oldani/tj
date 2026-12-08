@@ -142,12 +142,20 @@ func routes(ctx context.Context, root *Router) {
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
 	r.GET("/oops", func(*gin.Context) Response { return Error(errors.New("secret detail")) })
 	r.POST("/upload", func(c *gin.Context) Response {
-		fh, res := FormFile(c, "file")
-		if res != nil {
+		var in struct {
+			File *Upload `json:"file" binding:"required"`
+			Name string  `json:"name"`
+		}
+		if res := Bind(c, &in); res != nil {
 			return res
 		}
-		key := "uploads/" + fh.Filename
-		if err := storage.PutFile(c, key, fh); err != nil {
+		key := "uploads/" + in.File.Name
+		if in.Name == "random" {
+			var err error
+			if key, err = in.File.Store(c, "uploads"); err != nil {
+				return Error(err)
+			}
+		} else if err := in.File.StoreAs(c, key); err != nil {
 			return Error(err)
 		}
 		url, err := storage.URL(c, key, time.Minute)

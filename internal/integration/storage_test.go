@@ -75,6 +75,27 @@ func TestUploadServeAndSignedURL(t *testing.T) {
 	anon.Get(strings.Replace(url, "note.txt", "other.txt", 1)).AssertStatus(http.StatusForbidden)
 }
 
+func TestUploadStoreNamesBySniffedType(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	png := []byte("\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+	res := tt.Client.Post("/api/upload", tjtest.Form().Field("name", "random").File("file", "../../evil.html", png)).
+		AssertStatus(http.StatusCreated).Map()
+	key := res["key"].(string)
+	if !strings.HasPrefix(key, "uploads/") || !strings.HasSuffix(key, ".png") || strings.Contains(key, "evil") {
+		t.Fatalf("key = %q", key)
+	}
+	got := tt.Client.Get("/api/files/" + key).AssertStatus(http.StatusOK)
+	if ct := got.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+
+	tt.Client.Post("/api/upload", tjtest.Form().Field("name", "random")).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("file", "The file field is required.")
+}
+
 func TestUploadTooLarge(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t, func(s *tj.Settings) { s.MaxUploadSize = 4 })

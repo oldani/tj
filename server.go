@@ -25,6 +25,7 @@ func (i *Instance) Handler() (http.Handler, error) {
 	e := gin.New()
 	e.ContextWithFallback = true
 	e.RemoveExtraSlash = true
+	e.MaxMultipartMemory = 8 << 20
 	if err := e.SetTrustedProxies(s.TrustedProxies); err != nil {
 		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
 	}

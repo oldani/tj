@@ -42,6 +42,10 @@ var (
 		"endswith":             "The :attribute field must end with :param.",
 		"contains":             "The :attribute field must contain :param.",
 		"unique":               "The :attribute field has a duplicate value.",
+		"image":                "The :attribute field must be an image.",
+		"mimes":                "The :attribute field must be a file of type: :param.",
+		"maxsize":              "The :attribute field must not be greater than :param.",
+		"minsize":              "The :attribute field must be at least :param.",
 		"min.string":           "The :attribute field must be at least :param characters.",
 		"min.numeric":          "The :attribute field must be at least :param.",
 		"min.array":            "The :attribute field must have at least :param items.",
@@ -82,6 +86,22 @@ func init() {
 		}
 		return name
 	})
+	for tag, fn := range map[string]validator.Func{
+		"image": func(fl validator.FieldLevel) bool { return isImage(fl.Field().Interface()) },
+		"mimes": func(fl validator.FieldLevel) bool { return hasMime(fl.Field().Interface(), fl.Param()) },
+		"maxsize": func(fl validator.FieldLevel) bool {
+			n, ok := uploadSize(fl.Field().Interface())
+			return ok && n <= parseSize(fl.Param())
+		},
+		"minsize": func(fl validator.FieldLevel) bool {
+			n, ok := uploadSize(fl.Field().Interface())
+			return ok && n >= parseSize(fl.Param())
+		},
+	} {
+		if err := v.RegisterValidation(tag, fn); err != nil {
+			panic(err)
+		}
+	}
 }
 
 func RegisterRule(tag string, fn validator.Func, message string) error {
@@ -113,6 +133,9 @@ func messageFor(fe validator.FieldError, field string, root reflect.Type) string
 		tpl = "The :attribute field is invalid."
 	}
 	param := fe.Param()
+	if fe.Tag() == "mimes" {
+		param = strings.Join(strings.Fields(param), ", ")
+	}
 	if strings.HasSuffix(fe.Tag(), "field") || strings.HasPrefix(fe.Tag(), "required_") {
 		param = paramLabels(root, field, param)
 	}

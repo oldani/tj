@@ -7,7 +7,6 @@ import (
 	"io"
 	"io/fs"
 	"mime"
-	"mime/multipart"
 	"net/http"
 	"path"
 	"time"
@@ -55,18 +54,6 @@ func Put(ctx context.Context, key string, r io.Reader) error {
 		return err
 	}
 	return From(ctx).Put(ctx, key, r)
-}
-
-func PutFile(ctx context.Context, key string, fh *multipart.FileHeader) error {
-	if fh.Size > core.From(ctx).MaxUploadSize {
-		return ErrTooLarge
-	}
-	f, err := fh.Open()
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return Put(ctx, key, f)
 }
 
 func Get(ctx context.Context, key string) (io.ReadCloser, error) {
