@@ -27,13 +27,13 @@ func (a *App) Command() *cli.Command {
 			Name:  "migrate",
 			Usage: "Manage database migrations",
 			Commands: []*cli.Command{
-				{Name: "up", Usage: "Apply all pending migrations", Action: a.withInstance(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+				{Name: "up", Usage: "Apply all pending migrations", Action: a.withInstance(a.BootDB, func(ctx context.Context, i *Instance, cmd *cli.Command) error {
 					return i.MigrateUp(ctx, cmd.Root().Writer)
 				})},
-				{Name: "down", Usage: "Roll back the latest migration", Action: a.withInstance(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+				{Name: "down", Usage: "Roll back the latest migration", Action: a.withInstance(a.BootDB, func(ctx context.Context, i *Instance, cmd *cli.Command) error {
 					return i.MigrateDown(ctx, cmd.Root().Writer)
 				})},
-				{Name: "status", Usage: "Show migration status", Action: a.withInstance(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+				{Name: "status", Usage: "Show migration status", Action: a.withInstance(a.BootDB, func(ctx context.Context, i *Instance, cmd *cli.Command) error {
 					return i.MigrateStatus(ctx, cmd.Root().Writer)
 				})},
 				{Name: "create", Usage: "Create a SQL migration in " + MigrationsDir, ArgsUsage: "<name>", Action: func(_ context.Context, cmd *cli.Command) error {
@@ -73,9 +73,11 @@ func (a *App) serveAction(mode Mode) cli.ActionFunc {
 	}
 }
 
-func (a *App) withInstance(fn func(ctx context.Context, i *Instance, cmd *cli.Command) error) cli.ActionFunc {
+type bootFunc func(context.Context, Mode, func(*Settings)) (*Instance, error)
+
+func (a *App) withInstance(boot bootFunc, fn func(ctx context.Context, i *Instance, cmd *cli.Command) error) cli.ActionFunc {
 	return func(ctx context.Context, cmd *cli.Command) error {
-		i, err := a.Boot(ctx, ModeServe, nil)
+		i, err := boot(ctx, ModeServe, nil)
 		if err != nil {
 			return err
 		}
@@ -89,7 +91,7 @@ func (a *App) withInstance(fn func(ctx context.Context, i *Instance, cmd *cli.Co
 func (a *App) bootActions(c *cli.Command) *cli.Command {
 	clone := *c
 	if act := c.Action; act != nil {
-		clone.Action = a.withInstance(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
+		clone.Action = a.withInstance(a.Boot, func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
 			return act(ctx, cmd)
 		})
 	}

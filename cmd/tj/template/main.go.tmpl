@@ -9,6 +9,7 @@ import (
 	"[[.Module]]/commands"
 	"[[.Module]]/db"
 	"[[.Module]]/routes"
+	"[[.Module]]/services"
 	"[[.Module]]/settings"
 )
 [[if not .APIOnly]]
@@ -17,6 +18,7 @@ var dist embed.FS
 [[end]]
 func main() {
 	tj.New(settings.New).
+		Services(services.New).
 		Migrations(db.Migrations).
 		Routes(routes.Register).
 		Commands(commands.SetPassword()).

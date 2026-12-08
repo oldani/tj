@@ -146,6 +146,7 @@ type (
 	poolKey     struct{}
 	txKey       struct{}
 	diskKey     struct{}
+	servicesKey struct{}
 	loggerKey   struct{}
 	userKey     struct{}
 )
@@ -199,6 +200,12 @@ func WithDisk(ctx context.Context, d any) context.Context {
 }
 
 func Disk(ctx context.Context) any { return ctx.Value(diskKey{}) }
+
+func WithServices(ctx context.Context, s any) context.Context {
+	return context.WithValue(ctx, servicesKey{}, s)
+}
+
+func Services(ctx context.Context) any { return ctx.Value(servicesKey{}) }
 
 func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
 	return context.WithValue(ctx, loggerKey{}, l)

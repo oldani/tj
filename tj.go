@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -29,6 +30,7 @@ var version = "dev"
 type App struct {
 	name       string
 	settings   func(Mode) core.Provider
+	services   func(context.Context) (any, error)
 	routes     []func(context.Context, *api.Router)
 	commands   []*cli.Command
 	migrations fs.FS
@@ -52,6 +54,32 @@ func SettingsOf[S any](ctx context.Context) *S {
 	s, ok := any(core.AppSettings(ctx)).(*S)
 	if !ok {
 		panic(fmt.Sprintf("tj: settings are %T, not *%T", core.AppSettings(ctx), *new(S)))
+	}
+	return s
+}
+
+func (a *App) Services[T any](fn func(ctx context.Context) (*T, error)) *App {
+	a.services = func(ctx context.Context) (any, error) {
+		s, err := fn(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if s == nil {
+			return nil, errors.New("constructor returned nil")
+		}
+		return s, nil
+	}
+	return a
+}
+
+func ServicesOf[T any](ctx context.Context) *T {
+	v := core.Services(ctx)
+	if v == nil {
+		panic("tj: no services on the context; register them with app.Services(services.New) (migrations do not build services)")
+	}
+	s, ok := v.(*T)
+	if !ok {
+		panic(fmt.Sprintf("tj: services are %T, not *%T", v, *new(T)))
 	}
 	return s
 }
@@ -102,12 +130,33 @@ type Instance struct {
 	Pool     *pgxpool.Pool
 	Disk     storage.Disk
 	Logger   *slog.Logger
+	Services any
 
 	Ctx  context.Context
 	user core.Provider
 }
 
 func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
+	inst, err := a.BootDB(ctx, mode, configure)
+	if err != nil {
+		return nil, err
+	}
+	if inst.Disk, err = storage.Open(ctx, inst.Settings); err != nil {
+		inst.Close()
+		return nil, err
+	}
+	inst.Ctx = inst.Attach(ctx)
+	if a.services != nil {
+		if inst.Services, err = a.services(inst.Ctx); err != nil {
+			inst.Close()
+			return nil, fmt.Errorf("services: %w", err)
+		}
+		inst.Ctx = inst.Attach(ctx)
+	}
+	return inst, nil
+}
+
+func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
 	var app core.Provider
 	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
 	if len(missing) > 0 {
@@ -140,12 +189,7 @@ func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*
 	if err != nil {
 		return nil, err
 	}
-	disk, err := storage.Open(ctx, s)
-	if err != nil {
-		pool.Close()
-		return nil, err
-	}
-	inst := &Instance{app: a, Settings: s, Pool: pool, Disk: disk, Logger: logger, user: app}
+	inst := &Instance{app: a, Settings: s, Pool: pool, Logger: logger, user: app}
 	inst.Ctx = inst.Attach(ctx)
 	return inst, nil
 }
@@ -154,10 +198,18 @@ func (i *Instance) Attach(ctx context.Context) context.Context {
 	ctx = core.WithSettings(ctx, i.user)
 	ctx = core.WithPool(ctx, i.Pool)
 	ctx = core.WithDisk(ctx, i.Disk)
+	ctx = core.WithServices(ctx, i.Services)
 	return core.WithLogger(ctx, i.Logger)
 }
 
-func (i *Instance) Close() { i.Pool.Close() }
+func (i *Instance) Close() {
+	if c, ok := i.Services.(io.Closer); ok {
+		if err := c.Close(); err != nil {
+			i.Logger.Error("services: close", "err", err)
+		}
+	}
+	i.Pool.Close()
+}
 
 type EnvError struct {
 	Missing []string

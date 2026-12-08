@@ -98,7 +98,7 @@ func setup(ctx context.Context, dsn string, build func() *tj.App) error {
 	}
 	os.Setenv("DATABASE_URL", dbURL(templateDB))
 
-	inst, err := build().Boot(ctx, tj.ModeTest, func(s *tj.Settings) { s.StoragePath = os.TempDir() })
+	inst, err := build().BootDB(ctx, tj.ModeTest, nil)
 	if err != nil {
 		return err
 	}

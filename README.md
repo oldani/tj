@@ -50,6 +50,7 @@ var dist embed.FS
 
 func main() {
 	tj.New(settings.New).
+		Services(services.New).
 		Migrations(db.Migrations).
 		Routes(routes.Register).
 		Commands(commands.SetPassword()).
@@ -60,7 +61,8 @@ func main() {
 
 The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create`,
 `version` and the app's commands, whose actions get a context carrying the
-settings, pool and storage. Migrations run only with an explicit `migrate up`.
+settings, pool, storage and services. Migrations run only with an explicit
+`migrate up`, and boot only settings and the pool: no storage, no services.
 
 ### Settings
 
@@ -83,6 +85,49 @@ subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS
 (required by `serve`; `.example.com` matches subdomains, `*` any), `TRUSTED_PROXIES`,
 `CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`. Everything else
 (TTLs, limits, timeouts, CSP, log level) is a field set in code.
+
+### Services
+
+Shared dependencies (API clients, SDKs, in-process state) are built once at boot
+and read from any request or command context. The environment feeds settings,
+and settings feed services: the constructor never reads the environment.
+
+```go
+// settings: StripeKey: tj.EnvOr("STRIPE_KEY", "")  — empty fallback, fail when called
+
+type Services struct {
+	Billing  *billing.Client
+	Geocoder geo.Geocoder // an interface only with two implementations or a fake
+}
+
+func New(ctx context.Context) (*Services, error) {
+	s := settings.Get(ctx) // the pool, disk and logger are on ctx too
+	hc := &http.Client{Timeout: 10 * time.Second}
+	return &Services{
+		Billing:  billing.NewClient(hc, s.StripeKey),
+		Geocoder: geo.NewMapbox(hc, s.MapboxToken),
+	}, nil
+}
+
+func From(c context.Context) *Services { return tj.ServicesOf[Services](c) }
+
+// in a handler: services.From(c).Billing.Charge(c, 2000)
+```
+
+- `serve`, `dev`, app commands and every `tjtest.New` build services; `migrate`
+  doesn't. An error from `New` stops boot with `services: …`.
+- If `*Services` has `Close() error`, it runs on shutdown, after requests drain
+  and before the pool closes.
+- Imports go one way: handlers/commands → domain packages → `services` →
+  `billing`, `geo`, …. Integration packages never import `services`; if they
+  need each other, pass one into the other's constructor in `New`.
+- One instance is shared by every goroutine: fields must be safe for concurrent
+  use, and per-request values (user, locale) stay on the context.
+- Stateless domain logic is plain functions taking `ctx`, not a field.
+- Tests: each `tjtest.New(t)` builds its own services, so a parallel test can
+  swap a field before its first request:
+  `services.From(tt.Ctx).Geocoder = fakeGeocoder{}`, or point a client at an
+  `httptest.Server`.
 
 ### HTTP
 
@@ -170,6 +215,8 @@ func TestMe(t *testing.T) {
 ## Developing tj
 
 ```sh
+go tool golangci-lint run ./...                   # lint (same config as apps)
+go tool golangci-lint fmt ./...                   # gofumpt + goimports
 go test -short ./...                              # unit tests
 go test ./internal/integration/                   # library against postgres:19 (Docker)
 go test -run TestE2E ./cmd/tj                     # tj new → lint → fmt → go test → build

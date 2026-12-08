@@ -8,11 +8,12 @@ import (
 
 	"[[.Module]]/db"
 	"[[.Module]]/routes"
+	"[[.Module]]/services"
 	"[[.Module]]/settings"
 )
 
 func TestMain(m *testing.M) { tjtest.Main(m, app) }
 
 func app() *tj.App {
-	return tj.New(settings.New).Migrations(db.Migrations).Routes(routes.Register)
+	return tj.New(settings.New).Services(services.New).Migrations(db.Migrations).Routes(routes.Register)
 }

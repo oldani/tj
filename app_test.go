@@ -5,9 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/urfave/cli/v3"
+
+	"github.com/oldani/tj/internal/core"
 )
 
 type testSettings struct{ Settings }
@@ -79,5 +84,104 @@ func TestCommandBuiltTwiceBootsOnce(t *testing.T) {
 	}
 	if runs != 1 || boots != 1 {
 		t.Fatalf("action ran %d times, app booted %d times", runs, boots)
+	}
+}
+
+type testServices struct {
+	builds          *int
+	closed          bool
+	poolOpenOnClose bool
+	pool            *pgxpool.Pool
+}
+
+func (s *testServices) Close() error {
+	s.closed = true
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := s.pool.Acquire(ctx)
+	s.poolOpenOnClose = err == nil || !strings.Contains(err.Error(), "closed pool")
+	return nil
+}
+
+func newServicesApp(t *testing.T, builds *int) *App {
+	return newTestApp(t).Services(func(ctx context.Context) (*testServices, error) {
+		*builds++
+		if SettingsOf[testSettings](ctx).SecretKey == "" {
+			t.Error("no settings on the services context")
+		}
+		return &testServices{builds: builds, pool: core.Pool(ctx)}, nil
+	})
+}
+
+func TestServicesBuiltOncePerBoot(t *testing.T) {
+	builds := 0
+	inst, err := newServicesApp(t, &builds).Boot(t.Context(), ModeTest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := ServicesOf[testServices](inst.Ctx)
+	if builds != 1 || s != inst.Services {
+		t.Fatalf("builds = %d, services on ctx = %p, instance = %p", builds, s, inst.Services)
+	}
+	inst.Close()
+	if !s.closed || !s.poolOpenOnClose {
+		t.Fatalf("closed = %v, pool open while closing = %v", s.closed, s.poolOpenOnClose)
+	}
+}
+
+func TestServicesOnCommandsNotMigrations(t *testing.T) {
+	builds, ran := 0, false
+	app := newServicesApp(t, &builds).Commands(&cli.Command{
+		Name: "hello",
+		Action: func(ctx context.Context, _ *cli.Command) error {
+			ran = ServicesOf[testServices](ctx) != nil
+			return nil
+		},
+	})
+	_ = app.Command().Run(t.Context(), []string{"app", "migrate", "status"}) // the database is unreachable
+	if builds != 0 {
+		t.Fatalf("migrate status built services %d times", builds)
+	}
+	if err := app.Command().Run(t.Context(), []string{"app", "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	if !ran || builds != 1 {
+		t.Fatalf("services on command = %v, builds = %d", ran, builds)
+	}
+}
+
+func TestServicesConstructorErrors(t *testing.T) {
+	for name, fn := range map[string]func(context.Context) (*testServices, error){
+		"error": func(context.Context) (*testServices, error) { return nil, errors.New("no key") },
+		"nil":   func(context.Context) (*testServices, error) { return nil, nil },
+	} {
+		_, err := newTestApp(t).Services(fn).Boot(t.Context(), ModeTest, nil)
+		if err == nil || !strings.HasPrefix(err.Error(), "services: ") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestServicesOfPanics(t *testing.T) {
+	inst, err := newTestApp(t).Boot(t.Context(), ModeTest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	builds := 0
+	typed, err := newServicesApp(t, &builds).Boot(t.Context(), ModeTest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer typed.Close()
+	for name, ctx := range map[string]context.Context{"none": inst.Ctx, "wrong type": typed.Ctx} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: ServicesOf did not panic", name)
+				}
+			}()
+			ServicesOf[testSettings](ctx)
+		}()
 	}
 }

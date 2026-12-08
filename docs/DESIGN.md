@@ -6,7 +6,7 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 - Thin Go library + `tj` CLI in a single module: `github.com/oldani/tj`. Project templates are embedded in the CLI (`//go:embed`).
 - Personal: opinions are hard-coded, no plugin system, breaking changes allowed.
 - One tag (`v0.x.y`) versions both CLI and library; `tj new` pins the app's `go.mod` to the CLI's own version.
-- tj itself: library tests with testcontainers; an e2e test runs `tj new` → `tj lint` → `go test` → `tj build`; GitHub Actions on the tj repo only; docs = README.
+- tj itself: golangci-lint as a `go tool` dep (same pinned version and config as apps); library tests with testcontainers; an e2e test runs `tj new` → `tj lint` → `go test` → `tj build`; GitHub Actions on the tj repo only; docs = README.
 
 ## 2. Stack & versions
 - Backend: Gin, goose, **pgx v5 (no sqlc)**, Postgres 19.
@@ -33,19 +33,23 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 - urfave/cli v3. Built-ins from the library: `serve` (default), `migrate up|down|status|create`, `version`. App commands in `commands/`, registered in `main.go`.
 - Mode (`dev` / `serve`) is decided by the command; no `APP_ENV`.
 - Migrations: goose SQL, embedded. Only applied via explicit `migrate up` — never on boot, never in dev, no startup refusal. Single history: tj ships no migrations of its own.
+- Boot: `App.Boot` builds settings, logger, pool, storage disk and services (`serve`, `dev`, app commands, `tjtest.New`). `App.BootDB` stops after the pool; `migrate up|down|status` and tjtest's template migration use it, so a storage or service problem never blocks migrations.
 
 ## 5. Project layout
 ```
-main.go                 tj.New(settings.New), routes, commands, //go:embed all:web/dist
-go.mod  package.json  vite.config.ts  tsconfig.json  oxlint.config.ts  .oxfmtrc.json  AGENTS.md
+main.go                 tj.New(settings.New).Services(services.New), routes, commands, //go:embed all:web/dist
+go.mod  package.json  vite.config.ts  tsconfig.json  oxlint.config.ts  .oxfmtrc.json
+AGENTS.md               agent guide: commands, layout, conventions, services (both modes)
 Dockerfile  compose.yaml  .env  .env.example  .golangci.yml
 settings/settings.go    type Settings struct{ tj.Settings; …app fields }; settings.Get(c)
+services/services.go    type Services struct{ …shared clients }; New(ctx) (*Services, error); services.From(c)
 routes/routes.go        Register(ctx, r): middleware stack + every route (api.Router)
 handlers/<feature>.go   one file per feature; handlers/auth.go scaffolded
 commands/<cmd>.go       commands/users.go → users:set-password <email>
 db/<table>.go           model struct + query funcs (inline SQL)
 db/migrations/*.sql     initial migration: users, sessions, tls_certs
 tests/                  black-box HTTP tests
+web/AGENTS.md           Solid 2 primer + ui-sdk pointers (SPA only)
 web/src/{App,Document}.tsx  app shell + document shell (no index.html)
 web/src/routes/         file routes: index, login, register, [...404]
 web/src/{api,components}/
@@ -64,10 +68,19 @@ storage/                local storage (gitignored)
 - **Env** (secret or per-deployment): `SECRET_KEY` (HKDF-derived subkeys for JWT and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`.
 - **Code** (behavior): log level, access-token TTL (15m), session TTL (720h), max upload size, storage path, CSP override, server timeouts (read-header 5s, read 30s, write 60s, idle 120s), shutdown timeout 15s, JSON body limit 1 MB.
 
+## 6.1 Services
+- Shared dependencies built once per boot: `App.Services[T](func(ctx) (*T, error))` (a generic method), read with `tj.ServicesOf[T](ctx)`, wrapped by the app as `services.From(c)`.
+- Env → settings → services: the constructor reads `settings.Get(ctx)` (pool, disk and logger are on `ctx` too), never the environment. Secrets get empty fallbacks and fail when used, not at boot.
+- Not built for migrations (`BootDB`). A constructor error (or a nil result) stops boot with `services: …`.
+- If `*T` implements `io.Closer`, `Instance.Close` calls it after requests drain and before the pool closes; its error is logged.
+- Lives on the instance, not in globals: each `tjtest.New` builds its own, so parallel tests swap fields on `services.From(tt.Ctx)` freely.
+- Integration packages (`billing`, `geo`, …) never import `services`; dependencies between them are passed in `services.New`. Fields must be safe for concurrent use; per-request values stay on the context.
+- No tj HTTP client wrapper: `*http.Client` is reusable and safe for concurrent use; tests point clients at `httptest.Server`.
+
 ## 7. HTTP
 - Middleware lives in `github.com/oldani/tj/middleware` and is wired by the app in `routes.Register`, not hidden in tj. `App.Routes(fn)` gets the root router and the boot context (`settings.Get(ctx)`); tests share the same function, so they run the same stack. App middleware is a plain `gin.HandlerFunc` on `r.Use` or a group.
 - Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)` → `CSRF(s.CORSOrigins, exempt...)`. CSRF covers every route; routes that take cross-site form posts (webhooks) are exempted by ServeMux pattern, e.g. `CSRF(s.CORSOrigins, "/hooks/")`.
-- tj still owns the plumbing: request context (settings, pool, disk, logger), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
+- tj still owns the plumbing: request context (settings, pool, disk, logger, services), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
   - Trusted hosts: `ALLOWED_HOSTS` (localhost in dev), others → 400. `TRUSTED_PROXIES` controls client IP.
   - Security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (overridable), HSTS only with TLS.
   - CORS: off unless `CORS_ORIGINS` is set; credentials only for listed origins.

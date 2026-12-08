@@ -51,8 +51,20 @@ var frontend = fstest.MapFS{
 	".gitkeep":             {Data: nil},
 }
 
+type greeter interface{ Greet(name string) string }
+
+type settingsGreeter struct{ greeting string }
+
+func (g settingsGreeter) Greet(name string) string { return g.greeting + ", " + name }
+
+type services struct{ Greeter greeter }
+
+func newServices(ctx context.Context) (*services, error) {
+	return &services{Greeter: settingsGreeter{tj.SettingsOf[settings](ctx).Greeting}}, nil
+}
+
 func newApp() *tj.App {
-	return tj.New(newSettings).Migrations(migrations).Frontend(frontend).Routes(routes)
+	return tj.New(newSettings).Services(newServices).Migrations(migrations).Frontend(frontend).Routes(routes)
 }
 
 type item struct {
@@ -94,6 +106,9 @@ func routes(ctx context.Context, root *Router) {
 
 	r.GET("/greeting", func(c *gin.Context) Response {
 		return OK(map[string]string{"greeting": tj.SettingsOf[settings](c).Greeting})
+	})
+	r.GET("/greet/:name", func(c *gin.Context) Response {
+		return OK(map[string]string{"greeting": tj.ServicesOf[services](c).Greeter.Greet(c.Param("name"))})
 	})
 	r.POST("/posts", func(c *gin.Context) Response {
 		var in createPost

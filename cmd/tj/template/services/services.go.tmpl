@@ -1,0 +1,15 @@
+package services
+
+import (
+	"context"
+
+	"github.com/oldani/tj"
+)
+
+type Services struct{}
+
+func New(ctx context.Context) (*Services, error) {
+	return &Services{}, nil
+}
+
+func From(ctx context.Context) *Services { return tj.ServicesOf[Services](ctx) }
