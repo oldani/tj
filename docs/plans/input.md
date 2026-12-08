@@ -1,5 +1,14 @@
 # Plan — request input, validation and uploads
 
+**Status: done** (d01e396 … cacd820, one commit per step). Changes from the plan:
+- `AssertInvalid` doesn't check the status, so it also works for 400s from `BindQuery`.
+- JSON number fields also accept numbers sent as text (`"12"`), as forms do.
+  This makes the `,string` option unnecessary, and the type-error hook can keep
+  going past every mismatch.
+- The engine-level `Limit` caps every body, not only multipart. Raw readers
+  such as webhooks are now limited to `MaxBodySize` unless a group raises it.
+- Added `Some(v)` to build a set `Optional`.
+
 Source: Laravel Go's "Requests" and "Validation" docs. Goal: adopt the parts
 that fit a JSON API + SPA, and skip the server-rendered ones (old input, error
 bags, redirect-back, content negotiation, policies).
