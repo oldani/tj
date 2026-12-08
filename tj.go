@@ -109,8 +109,8 @@ func (a *App) Jobs(jobs ...queue.Job) *App {
 func (a *App) Schedule(entries ...*queue.Periodic) *App {
 	for _, e := range entries {
 		for _, prev := range a.schedule {
-			if prev.String() == e.String() {
-				panic(fmt.Sprintf("tj: %q is scheduled twice", e.String()))
+			if prev.Key() == e.Key() {
+				panic(fmt.Sprintf("tj: %s %s is scheduled twice", e.String(), e.Args()))
 			}
 		}
 		a.addJob(e.Job())

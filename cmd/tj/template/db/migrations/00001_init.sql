@@ -31,7 +31,7 @@ CREATE TABLE tls_certs (
 );
 
 -- Background jobs (tj/queue). run_at is when a job may next run; while a worker
--- runs it, run_at is the end of the worker's lease.
+-- runs it, lease identifies that claim and run_at is when the claim expires.
 CREATE TABLE jobs (
     id         uuid PRIMARY KEY DEFAULT uuidv7(),
     queue      text NOT NULL,
@@ -39,11 +39,13 @@ CREATE TABLE jobs (
     payload    jsonb NOT NULL,
     attempts   int NOT NULL DEFAULT 0,
     run_at     timestamptz NOT NULL DEFAULT now(),
+    lease      uuid,
     last_error text,
     created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX jobs_queue_run_at_idx ON jobs (queue, run_at);
 CREATE INDEX jobs_run_at_idx ON jobs (run_at);
+CREATE INDEX jobs_lease_idx ON jobs (lease) WHERE lease IS NOT NULL;
 
 CREATE TABLE failed_jobs (
     id         uuid PRIMARY KEY,

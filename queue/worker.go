@@ -36,6 +36,7 @@ type Worker struct {
 
 type row struct {
 	ID        uuid.UUID
+	Lease     uuid.UUID
 	Queue     string
 	Kind      string
 	Payload   []byte
@@ -54,20 +55,17 @@ type worker struct {
 	done   chan struct{}
 
 	mu     sync.Mutex
-	active map[uuid.UUID]*active
+	active map[uuid.UUID]context.CancelCauseFunc
 }
 
-type active struct {
-	attempts int
-	cancel   context.CancelCauseFunc
-}
+var afterClaim = func() {}
 
 var (
 	errShutdown  = errors.New("queue: the worker shut down before the job finished")
 	errLeaseLost = errors.New("queue: another worker took over the job")
 )
 
-func Work(ctx context.Context, opts Worker) error {
+func newWorker(ctx context.Context, opts Worker) *worker {
 	opts.Concurrency = max(opts.Concurrency, 1)
 	base := context.WithoutCancel(ctx)
 	w := &worker{
@@ -76,12 +74,17 @@ func Work(ctx context.Context, opts Worker) error {
 		log:    core.Logger(ctx),
 		jobs:   core.JobsOf(ctx),
 		done:   make(chan struct{}, 1),
-		active: map[uuid.UUID]*active{},
+		active: map[uuid.UUID]context.CancelCauseFunc{},
 	}
 	w.jobCtx, w.stop = context.WithCancelCause(base)
+	return w
+}
+
+func Work(ctx context.Context, opts Worker) error {
+	w := newWorker(ctx, opts)
 	defer w.stop(nil)
 
-	bgCtx, stopBg := context.WithCancel(base)
+	bgCtx, stopBg := context.WithCancel(w.base)
 	var bg sync.WaitGroup
 	bg.Go(func() { w.heartbeat(bgCtx) })
 	wake := make(chan struct{}, 1)
@@ -92,23 +95,28 @@ func Work(ctx context.Context, opts Worker) error {
 		}
 	}
 
-	w.loop(ctx, wake)
+	err := w.loop(ctx, wake)
 	w.drain(core.From(ctx).ShutdownTimeout)
 	stopBg()
 	bg.Wait()
-	return nil
+	return err
 }
 
-func (w *worker) loop(ctx context.Context, wake <-chan struct{}) {
+func (w *worker) loop(ctx context.Context, wake <-chan struct{}) error {
 	failures := 0
 	for ctx.Err() == nil {
 		claimed := 0
+		idle := w.running() == 0
 		if free := w.Concurrency - w.running(); free > 0 {
 			rows, err := w.claim(free)
 			for _, r := range rows {
 				w.start(r)
 			}
 			claimed = len(rows)
+			afterClaim()
+			if err != nil && w.StopWhenEmpty {
+				return fmt.Errorf("queue: claim jobs: %w", err)
+			}
 			if err != nil {
 				failures++
 				wait := min(poll<<min(failures, 4), maxRetryWait)
@@ -121,8 +129,8 @@ func (w *worker) loop(ctx context.Context, wake <-chan struct{}) {
 				continue
 			}
 		}
-		if w.StopWhenEmpty && claimed == 0 && w.running() == 0 {
-			return
+		if w.StopWhenEmpty && idle && claimed == 0 {
+			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -131,6 +139,7 @@ func (w *worker) loop(ctx context.Context, wake <-chan struct{}) {
 		case <-time.After(poll):
 		}
 	}
+	return nil
 }
 
 func (w *worker) drain(grace time.Duration) {
@@ -161,15 +170,15 @@ const (
 	claimSQL = `WITH next AS (
 		SELECT id FROM jobs WHERE queue = $1 AND run_at <= now()
 		ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)
-	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $3::interval
+	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $3::interval, lease = gen_random_uuid()
 	FROM next WHERE jobs.id = next.id
-	RETURNING jobs.id, jobs.queue, jobs.kind, jobs.payload, jobs.attempts, jobs.created_at`
+	RETURNING jobs.id, jobs.lease, jobs.queue, jobs.kind, jobs.payload, jobs.attempts, jobs.created_at`
 	claimAnySQL = `WITH next AS (
 		SELECT id FROM jobs WHERE run_at <= now()
 		ORDER BY run_at, id LIMIT $1 FOR UPDATE SKIP LOCKED)
-	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $2::interval
+	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $2::interval, lease = gen_random_uuid()
 	FROM next WHERE jobs.id = next.id
-	RETURNING jobs.id, jobs.queue, jobs.kind, jobs.payload, jobs.attempts, jobs.created_at`
+	RETURNING jobs.id, jobs.lease, jobs.queue, jobs.kind, jobs.payload, jobs.attempts, jobs.created_at`
 )
 
 func (w *worker) claim(n int) ([]row, error) {
@@ -192,12 +201,12 @@ func (w *worker) claim(n int) ([]row, error) {
 func (w *worker) start(r row) {
 	ctx, cancel := context.WithCancelCause(w.jobCtx)
 	w.mu.Lock()
-	w.active[r.ID] = &active{attempts: r.Attempts, cancel: cancel}
+	w.active[r.Lease] = cancel
 	w.mu.Unlock()
 	w.wg.Go(func() {
 		defer func() {
 			w.mu.Lock()
-			delete(w.active, r.ID)
+			delete(w.active, r.Lease)
 			w.mu.Unlock()
 			cancel(nil)
 			signal(w.done)
@@ -236,24 +245,25 @@ func (w *worker) process(ctx context.Context, r row) {
 	case errors.Is(cause, errLeaseLost):
 		log.Warn("job lost", "err", cause, took)
 	case err == nil:
-		if w.settle(log, `DELETE FROM jobs WHERE id = $1 AND attempts = $2`, r.ID, r.Attempts) {
+		if w.settle(log, `DELETE FROM jobs WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
 			log.Info("job done", took)
 		}
 	case errors.Is(cause, errShutdown):
-		if w.settle(log, `UPDATE jobs SET run_at = now(), attempts = attempts - 1 WHERE id = $1 AND attempts = $2`, r.ID, r.Attempts) {
+		if w.settle(log, `UPDATE jobs SET run_at = now(), attempts = attempts - 1, lease = NULL
+			WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
 			log.Warn("job interrupted; released for another worker", took)
 		}
 	case errors.As(err, &release):
-		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, attempts = attempts - 1 WHERE id = $1 AND attempts = $2`,
-			r.ID, r.Attempts, max(release.delay, 0)) {
+		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, attempts = attempts - 1, lease = NULL
+			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, max(release.delay, 0)) {
 			log.Info("job released", "delay", release.delay.String(), took)
 		}
 	case errors.As(err, &fail) || r.Attempts >= opts.Tries:
 		w.fail(r, job, err, log, took)
 	default:
 		wait := opts.backoff(r.Attempts)
-		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, last_error = $4 WHERE id = $1 AND attempts = $2`,
-			r.ID, r.Attempts, wait, err.Error()) {
+		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, last_error = $4, lease = NULL
+			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, wait, err.Error()) {
 			log.Warn("job will retry", errAttrs(err, "retry_in", wait.String(), took)...)
 		}
 	}
@@ -311,10 +321,10 @@ func (w *worker) fail(r row, job Job, err error, log *slog.Logger, attrs ...any)
 	if errors.As(err, &fail) {
 		err = fail.err
 	}
-	if !w.settle(log, `WITH j AS (DELETE FROM jobs WHERE id = $1 AND attempts = $2
+	if !w.settle(log, `WITH j AS (DELETE FROM jobs WHERE id = $1 AND lease = $2
 			RETURNING id, queue, kind, payload, attempts, created_at)
 		INSERT INTO failed_jobs (id, queue, kind, payload, attempts, error, created_at)
-		SELECT id, queue, kind, payload, attempts, $3, created_at FROM j`, r.ID, r.Attempts, err.Error()) {
+		SELECT id, queue, kind, payload, attempts, $3, created_at FROM j`, r.ID, r.Lease, err.Error()) {
 		return
 	}
 	log.Error("job failed", errAttrs(err, attrs...)...)
@@ -358,37 +368,34 @@ func (w *worker) heartbeat(ctx context.Context) {
 		case <-t.C:
 		}
 		w.mu.Lock()
-		ids := make([]uuid.UUID, 0, len(w.active))
-		attempts := make([]int, 0, len(w.active))
-		for id, a := range w.active {
-			ids = append(ids, id)
-			attempts = append(attempts, a.attempts)
+		leases := make([]uuid.UUID, 0, len(w.active))
+		for l := range w.active {
+			leases = append(leases, l)
 		}
 		w.mu.Unlock()
-		if len(ids) == 0 {
+		if len(leases) == 0 {
 			continue
 		}
-		kept, err := w.renew(ids, attempts)
+		kept, err := w.renew(leases)
 		if err != nil {
 			w.log.Warn("queue: renew leases", "err", err)
 			continue
 		}
 		w.mu.Lock()
-		for _, id := range ids {
-			if a, ok := w.active[id]; ok && !slices.Contains(kept, id) {
-				a.cancel(errLeaseLost)
+		for _, l := range leases {
+			if cancel, ok := w.active[l]; ok && !slices.Contains(kept, l) {
+				cancel(errLeaseLost)
 			}
 		}
 		w.mu.Unlock()
 	}
 }
 
-func (w *worker) renew(ids []uuid.UUID, attempts []int) ([]uuid.UUID, error) {
+func (w *worker) renew(leases []uuid.UUID) ([]uuid.UUID, error) {
 	ctx, cancel := context.WithTimeout(w.base, settleTimeout)
 	defer cancel()
-	return pg.Select[uuid.UUID](ctx, `UPDATE jobs SET run_at = now() + $3::interval
-		FROM unnest($1::uuid[], $2::int[]) AS r(id, attempts)
-		WHERE jobs.id = r.id AND jobs.attempts = r.attempts RETURNING jobs.id`, ids, attempts, lease)
+	return pg.Select[uuid.UUID](ctx, `UPDATE jobs SET run_at = now() + $2::interval
+		WHERE lease = ANY($1::uuid[]) RETURNING lease`, leases, lease)
 }
 
 func (w *worker) listen(ctx context.Context, wake chan<- struct{}) {

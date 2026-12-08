@@ -120,26 +120,26 @@ func cronValue(s string, lo int, names []string) (int, error) {
 }
 
 func (c *cronSpec) next(after time.Time, loc *time.Location) time.Time {
-	t := after.In(loc)
-	t = time.Date(t.Year(), t.Month(), t.Day(), t.Hour(), t.Minute()+1, 0, 0, loc)
+	t := after.In(loc).Truncate(time.Minute).Add(time.Minute)
 	end := t.AddDate(5, 0, 0)
 	for t.Before(end) {
+		var n time.Time
 		switch {
 		case c.month&(1<<int(t.Month())) == 0:
-			t = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
+			n = time.Date(t.Year(), t.Month()+1, 1, 0, 0, 0, 0, loc)
 		case !c.dayMatches(t):
-			t = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
+			n = time.Date(t.Year(), t.Month(), t.Day()+1, 0, 0, 0, 0, loc)
 		case c.hour&(1<<t.Hour()) == 0:
-			n := time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc)
-			if !n.After(t) {
-				n = t.Add(time.Hour)
-			}
-			t = n
+			n = time.Date(t.Year(), t.Month(), t.Day(), t.Hour()+1, 0, 0, 0, loc)
 		case c.minute&(1<<t.Minute()) == 0:
-			t = t.Add(time.Minute)
+			n = t.Add(time.Minute)
 		default:
 			return t
 		}
+		if !n.After(t) {
+			n = t.Add(time.Minute)
+		}
+		t = n
 	}
 	return time.Time{}
 }

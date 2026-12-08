@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -16,7 +17,7 @@ import (
 	"github.com/oldani/tj/tjtest"
 )
 
-var testJobs = []queue.Job{record{}, flaky{}, doomed{}, panicky{}, waiting{}, slow{}, blocking{}, &pointerJob{}, renamed{}}
+var testJobs = []queue.Job{record{}, flaky{}, doomed{}, panicky{}, waiting{}, slow{}, blocking{}, &pointerJob{}, renamed{}, parent{}}
 
 var testSchedule = []*queue.Periodic{queue.Cron("0 3 * * *", tick{}), queue.Every(time.Hour, record{Name: "hourly"})}
 
@@ -86,6 +87,13 @@ type renamed struct{}
 func (renamed) Kind() string { return "jobs.renamed" }
 
 func (renamed) Handle(ctx context.Context) error { return note(ctx, "renamed") }
+
+type parent struct{ N int }
+
+func (j parent) Handle(ctx context.Context) error {
+	_, err := queue.Dispatch(ctx, record{Name: fmt.Sprint("child ", j.N)})
+	return err
+}
 
 type tick struct{}
 
@@ -158,6 +166,39 @@ func TestDispatchJoinsTheTransaction(t *testing.T) {
 	if _, err := queue.Dispatch(tt.Ctx, unregistered{}); err == nil || !strings.Contains(err.Error(), "not registered") {
 		t.Fatalf("dispatching an unregistered job: %v", err)
 	}
+	for _, name := range []string{"", strings.Repeat("q", 8100)} {
+		if _, err := queue.Dispatch(tt.Ctx, record{Name: "bad queue"}, queue.On(name)); err == nil {
+			t.Fatalf("dispatching to a %d-byte queue name succeeded", len(name))
+		}
+	}
+	tt.AssertNotQueued[record]()
+}
+
+func TestOneShotWorkerRunsChildJobs(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	for n := range 40 {
+		dispatch(tt, parent{N: n})
+	}
+	if err := queue.Work(tt.Ctx, queue.Worker{Concurrency: 8, StopWhenEmpty: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(events(tt)); got != 40 {
+		t.Fatalf("%d children ran, want 40", got)
+	}
+	tt.AssertNotQueued[record]()
+}
+
+func TestOneShotWorkerReportsClaimErrors(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	tt.Exec(`DROP TABLE jobs`)
+	start := time.Now()
+	tt.Command("queue", "work", "--stop-when-empty").AssertExitCode(1)
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("the worker took %s to give up", took)
+	}
+	tt.AssertReportedWhere(func(err error) bool { return strings.Contains(err.Error(), "queue: claim jobs") })
 }
 
 type unregistered struct{}
@@ -313,5 +354,5 @@ func TestScheduleList(t *testing.T) {
 	tt.Command("schedule", "list").AssertSuccessful().
 		AssertOutputContains("never").
 		AssertOutputContains("tick 0 3 * * *").
-		AssertOutputContains(`record {"Name":"hourly"} every 1h0m0s`)
+		AssertOutputContains(`record every 1h0m0s {"Name":"hourly"}`)
 }

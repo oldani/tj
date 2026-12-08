@@ -317,8 +317,11 @@ DB-backed, sliding 720h), tokens (`IssueTokens`, `Refresh` with rotation and reu
 detection, `Revoke`; HS256 access JWTs, 15m), middleware `Authenticate`, plus
 `Identify` and `UserID`. `SetPassword` changes a password and ends all of the
 user's sessions and refresh tokens in one transaction; access JWTs already
-issued stay valid until they expire. tj has no auth routes or user type: the
-scaffold's `handlers/auth.go` and `db/users.go` are yours.
+issued stay valid until they expire. `PruneSessions` deletes expired cookie
+sessions and refresh tokens whose whole family is expired or revoked; it keeps
+rotated tokens while their family is live, so replaying one still revokes the
+family. The scaffold runs it hourly (`jobs.PruneSessions`). tj has no auth routes
+or user type: the scaffold's `handlers/auth.go` and `db/users.go` are yours.
 
 ### Storage — `tj/storage`
 
@@ -359,7 +362,7 @@ queue.Dispatch(c, job, queue.On("high"))                // overrides Options().Q
 - **Transactions:** inside `pg.Tx`, `Dispatch` inserts with the transaction, so the
   job exists only if the transaction commits and a worker never sees it before
   your rows. Workers wake on `NOTIFY` at commit and poll every 2s for delayed jobs.
-- **Options:** `Queue` (`default`), `Tries` (1), `Backoff` (the wait before each
+- **Options:** `Queue` (`default`; 1–100 bytes), `Tries` (1), `Backoff` (the wait before each
   retry, the last repeating; none), `Timeout` (1m; the job's `ctx` ends, so pass
   it on). The worker reads `Options` from the job it runs, so a deploy changes
   jobs already queued.
@@ -388,13 +391,14 @@ their own:
 ```sh
 shop queue work                                 # WORKERS jobs at once (or 1), QUEUES or every queue
 shop queue work --queue high,default --concurrency 8   # drain high before default
-shop queue work --stop-when-empty               # exit once nothing is ready (CI, cron)
+shop queue work --stop-when-empty               # exit once nothing is ready (CI, cron); 1 on a database error
 ```
 
 A worker logs JSON on stdout like `serve` when stderr isn't a terminal. Restart
 workers on deploy like the server; SIGTERM drains them.
 
-`queue failed` lists failed jobs; `queue retry <id>... | all` queues them again
+`queue failed` lists failed jobs; `queue retry <id>... | all` (or
+`queue.Retry(ctx, ids...)` / `queue.RetryAll(ctx)`) queues them again
 with fresh tries; `queue forget <id>...` and `queue flush [--hours N]` delete
 them; `queue clear <queue>` deletes a queue's jobs.
 
@@ -412,10 +416,17 @@ var Schedule = []*queue.Periodic{
 }
 ```
 
-A scheduled job is registered automatically. Its name (type plus non-empty
-fields) and spec identify it in `job_schedules`, so `queue.Every(time.Hour,
-Report{Kind: "sales"})` and `Report{Kind: "ops"}` are separate schedules.
+A scheduled job is registered automatically. Its type, spec and a hash of its
+fields identify it in `job_schedules`, so `queue.Every(time.Hour, Report{Kind:
+"sales"})` and `Report{Kind: "ops"}` are separate schedules; changing a job's
+fields or spec starts a new schedule that first runs at its next slot.
 `schedule list` prints each one's next and last run.
+
+#### Adding jobs to an existing app
+
+Apps created before tj had jobs need the tables: run `tj migrate create
+add_jobs` and copy the `jobs`, `failed_jobs` and `job_schedules` tables and
+indexes from tj's `cmd/tj/template/db/migrations/00001_init.sql`.
 
 ### Commands
 

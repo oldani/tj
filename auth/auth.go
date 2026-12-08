@@ -94,8 +94,15 @@ func Logout(c *gin.Context) error {
 	return nil
 }
 
+const pruneSessions = `DELETE FROM sessions s WHERE s.expires_at < now() AND (s.kind = 'cookie' OR NOT EXISTS (
+	SELECT 1 FROM sessions f WHERE f.family_id = s.family_id AND f.revoked_at IS NULL AND f.expires_at > now()))`
+
+func PruneSessions(ctx context.Context) (int64, error) {
+	return pg.Exec(ctx, pruneSessions)
+}
+
 func NewSession(ctx context.Context, userID uuid.UUID) (string, error) {
-	if _, err := pg.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND expires_at < now()`, userID); err != nil {
+	if _, err := pg.Exec(ctx, pruneSessions+` AND s.user_id = $1`, userID); err != nil {
 		return "", err
 	}
 	token := newToken()

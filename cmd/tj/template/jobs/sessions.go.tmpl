@@ -3,12 +3,12 @@ package jobs
 import (
 	"context"
 
-	"[[.Module]]/db"
+	"github.com/oldani/tj/auth"
 )
 
 type PruneSessions struct{}
 
 func (PruneSessions) Handle(ctx context.Context) error {
-	_, err := db.PruneSessions(ctx)
+	_, err := auth.PruneSessions(ctx)
 	return err
 }

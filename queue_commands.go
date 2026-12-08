@@ -167,48 +167,38 @@ func listFailed(ctx context.Context, out io.Writer) error {
 
 func retryFailed(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
-	all := len(args) == 1 && args[0] == "all"
-	var ids []string
-	if !all {
-		var err error
-		if ids, err = jobIDs(args); err != nil {
-			return err
+	if len(args) == 1 && args[0] == "all" {
+		n, err := queue.RetryAll(ctx)
+		if err == nil {
+			fmt.Fprintf(cmd.Root().ErrWriter, "queued %d jobs again\n", n)
 		}
-	}
-	var n int64
-	err := pg.Tx(ctx, func(ctx context.Context) error {
-		queues, err := pg.Select[string](ctx, `WITH f AS (
-				DELETE FROM failed_jobs WHERE $1 OR id = ANY($2::uuid[])
-				RETURNING id, queue, kind, payload, created_at)
-			INSERT INTO jobs (id, queue, kind, payload, created_at)
-			SELECT id, queue, kind, payload, created_at FROM f RETURNING queue`, all, ids)
-		if err != nil {
-			return err
-		}
-		n = int64(len(queues))
-		_, err = pg.Exec(ctx, `SELECT pg_notify('tj_jobs', q) FROM unnest($1::text[]) AS q`, queues)
 		return err
-	})
+	}
+	ids, err := jobIDs(args)
+	if err != nil {
+		return err
+	}
+	n, err := queue.Retry(ctx, ids...)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.Root().ErrWriter, "queued %d jobs again\n", n)
-	if all {
-		return nil
-	}
 	return missing(n, len(ids))
 }
 
-func jobIDs(args []string) ([]string, error) {
+func jobIDs(args []string) ([]uuid.UUID, error) {
 	if len(args) == 0 {
 		return nil, UsageError("expected at least one <id>")
 	}
-	for _, a := range args {
-		if _, err := uuid.Parse(a); err != nil {
+	ids := make([]uuid.UUID, len(args))
+	for i, a := range args {
+		id, err := uuid.Parse(a)
+		if err != nil {
 			return nil, UsageError("%q is not a job ID", a)
 		}
+		ids[i] = id
 	}
-	return args, nil
+	return ids, nil
 }
 
 func missing(found int64, want int) error {
@@ -246,7 +236,7 @@ func (a *App) listSchedule(ctx context.Context, out io.Writer) error {
 	now := time.Now()
 	for _, e := range a.schedule {
 		from, lastRun := now, "never"
-		if r, ok := known[e.String()]; ok {
+		if r, ok := known[e.Key()]; ok {
 			from = r.CreatedAt
 			if r.LastRunAt != nil {
 				from = *r.LastRunAt
@@ -257,7 +247,7 @@ func (a *App) listSchedule(ctx context.Context, out io.Writer) error {
 		if next.Before(now) {
 			next = now
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", next.Local().Format(time.DateTime), lastRun, e.String())
+		fmt.Fprintf(w, "%s\t%s\t%s\n", next.Local().Format(time.DateTime), lastRun, strings.TrimSpace(e.String()+" "+e.Args()))
 	}
 	return w.Flush()
 }

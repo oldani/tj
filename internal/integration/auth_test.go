@@ -107,6 +107,46 @@ func TestTokens(t *testing.T) {
 	tt.AssertNothingReported()
 }
 
+func TestPruneSessionsKeepsReuseDetection(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("ada@example.com", "correct horse")
+	first, err := auth.IssueTokens(ctx(tt), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := auth.Refresh(ctx(tt), first.RefreshToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead, err := auth.IssueTokens(ctx(tt), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.Revoke(ctx(tt), dead.RefreshToken); err != nil {
+		t.Fatal(err)
+	}
+	tt.Exec(`UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE revoked_at IS NOT NULL`)
+	tt.Exec(`INSERT INTO sessions (user_id, kind, token_hash, expires_at) VALUES ($1, 'cookie', 'old', now() - interval '1 hour')`, id)
+
+	if _, err := auth.NewSession(ctx(tt), id); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := auth.PruneSessions(ctx(tt)); err != nil || n != 0 {
+		t.Fatalf("second prune deleted %d rows (%v), want 0", n, err)
+	}
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions WHERE kind = 'refresh'`); n != 2 {
+		t.Fatalf("%d refresh rows, want the live family's 2", n)
+	}
+
+	if _, err := auth.Refresh(ctx(tt), first.RefreshToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("replaying the rotated token: %v", err)
+	}
+	if _, err := auth.Refresh(ctx(tt), second.RefreshToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("the replay left the family's newest token valid: %v", err)
+	}
+}
+
 func TestAccessTokenExpires(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t, func(s *tj.Settings) { s.AccessTokenTTL = -time.Minute })

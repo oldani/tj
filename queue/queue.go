@@ -29,6 +29,7 @@ const (
 	DefaultQueue   = "default"
 	DefaultTimeout = time.Minute
 	notifyChannel  = "tj_jobs"
+	maxQueueName   = 100
 )
 
 func KindOf(job Job) string {
@@ -92,21 +93,41 @@ func Dispatch(ctx context.Context, job Job, opts ...Option) (uuid.UUID, error) {
 	for _, o := range opts {
 		o(&d)
 	}
+	if d.queue == "" || len(d.queue) > maxQueueName {
+		return uuid.Nil, fmt.Errorf("queue: dispatch %s: a queue name needs 1 to %d bytes, got %d", kind, maxQueueName, len(d.queue))
+	}
 	payload, err := json.Marshal(job)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("queue: encode %s: %w", kind, err)
 	}
-	id, err := pg.Get[uuid.UUID](ctx, `INSERT INTO jobs (queue, kind, payload, run_at)
-		VALUES ($1, $2, $3, now() + $4::interval) RETURNING id`, d.queue, kind, payload, max(d.delay, 0))
+	var id uuid.UUID
+	err = core.DB(ctx).QueryRow(ctx, `WITH job AS (
+			INSERT INTO jobs (queue, kind, payload, run_at) VALUES ($1, $2, $3, now() + $4::interval)
+			RETURNING id, queue, run_at)
+		SELECT id, CASE WHEN run_at <= now() THEN pg_notify($5, queue) END FROM job`,
+		d.queue, kind, payload, max(d.delay, 0), notifyChannel).Scan(&id, nil)
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("queue: dispatch %s: %w", kind, err)
 	}
-	if d.delay <= 0 {
-		if _, err := pg.Exec(ctx, `SELECT pg_notify($1, $2)`, notifyChannel, d.queue); err != nil {
-			return uuid.Nil, fmt.Errorf("queue: dispatch %s: %w", kind, err)
-		}
-	}
 	return id, nil
+}
+
+func Retry(ctx context.Context, ids ...uuid.UUID) (int64, error) {
+	return retry(ctx, false, ids)
+}
+
+func RetryAll(ctx context.Context) (int64, error) {
+	return retry(ctx, true, nil)
+}
+
+func retry(ctx context.Context, all bool, ids []uuid.UUID) (int64, error) {
+	return pg.Exec(ctx, `WITH f AS (
+			DELETE FROM failed_jobs WHERE $1 OR id = ANY($2::uuid[])
+			RETURNING id, queue, kind, payload, created_at),
+		j AS (
+			INSERT INTO jobs (id, queue, kind, payload, created_at)
+			SELECT id, queue, kind, payload, created_at FROM f RETURNING queue)
+		SELECT pg_notify($3, queue) FROM j`, all, ids, notifyChannel)
 }
 
 type Attempt struct {
