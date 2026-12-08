@@ -204,6 +204,24 @@ Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`
 `Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
 the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
 Add rules with `api.RegisterRule` and wording with `api.RegisterMessage`.
+For checks tags can't express (conditional rules, limits that depend on the
+user, lookups), give the input a `Validate` method. `Bind` and `BindQuery` call
+it only after the tag rules pass, so it never sees malformed input. Errors it
+adds give a 422 (400 from `BindQuery`); a returned error goes through `Error`:
+
+```go
+func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
+	stock, err := db.ProductStock(c, in.ProductID)
+	if err != nil {
+		return err // ErrNoRows → 404, else logged 500
+	}
+	if in.Quantity > stock {
+		errs.Add("quantity", fmt.Sprintf("Only %d are left in stock.", stock))
+	}
+	return nil
+}
+```
+
 A JSON body reports every field with the wrong type at once ("The id field
 must be a valid UUID."), and numbers sent as text (`"12"`) fill number fields.
 `label:"email address"` renames a field in its messages and in messages of

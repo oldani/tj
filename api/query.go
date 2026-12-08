@@ -37,6 +37,9 @@ func BindQuery(c *gin.Context, in any) Response {
 			kept.add(path, msg)
 		}
 	}
+	if err := runHook(c, in, &kept); err != nil {
+		return Error(err)
+	}
 	if !kept.empty() {
 		return JSON(http.StatusBadRequest, kept.errs.body(kept.order))
 	}

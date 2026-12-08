@@ -6,10 +6,12 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,7 +28,7 @@ func Bind(c *gin.Context, in any) Response {
 	if res := decodeBody(c, in, &errs); res != nil {
 		return res
 	}
-	return check(in, &errs)
+	return check(c, in, &errs)
 }
 
 func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
@@ -56,13 +58,37 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 	return nil
 }
 
-func check(in any, errs *fieldErrors) Response {
+func check(c *gin.Context, in any, errs *fieldErrors) Response {
 	normalize(in)
 	if err := validate(in, errs); err != nil {
 		return Error(err)
 	}
+	if err := runHook(c, in, errs); err != nil {
+		return Error(err)
+	}
 	if !errs.empty() {
 		return JSON(http.StatusUnprocessableEntity, errs.errs.body(errs.order))
+	}
+	return nil
+}
+
+type validatable interface {
+	Validate(c *gin.Context, errs Errors) error
+}
+
+func runHook(c *gin.Context, in any, errs *fieldErrors) error {
+	v, ok := in.(validatable)
+	if !ok || !errs.empty() {
+		return nil
+	}
+	found := Errors{}
+	if err := v.Validate(c, found); err != nil {
+		return err
+	}
+	for _, field := range slices.Sorted(maps.Keys(found)) {
+		for _, msg := range found[field] {
+			errs.add(field, msg)
+		}
 	}
 	return nil
 }

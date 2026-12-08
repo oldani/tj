@@ -43,7 +43,10 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   passwords) and turns blank `*string` into `nil`; add `transform:"lower"` to
   fields such as emails that are stored normalized. Read filters with
   `f := Filters{Page: 1}; if res := BindQuery(c, &f); res != nil { return res }`
-  (bad optional parameters are dropped; `required` ones give 400). Read IDs from the path with
+  (bad optional parameters are dropped; `required` ones give 400). Checks tags
+  can't express (conditional, per-user, database lookups) go in a
+  `func (in *X) Validate(c *gin.Context, errs Errors) error` method on the
+  input; it runs only after the tags pass. Read IDs from the path with
   `id, res := ParamUUID(c, "id")` (404 when malformed).
 - **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
   the context, which carries the pool or the current transaction. Structs match
