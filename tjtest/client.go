@@ -2,13 +2,16 @@ package tjtest
 
 import (
 	"bytes"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
 	"io"
+	"math/big"
 	"mime/multipart"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -210,37 +213,138 @@ func (r *Response) AssertValid(fields ...string) *Response {
 
 func (r *Response) AssertJSONPath(path string, want any) *Response {
 	r.t.Helper()
-	var got any
-	r.JSON(&got)
+	got, wantJSON, err := jsonPathMatch(r.Body, path, want)
+	if err != nil {
+		r.t.Fatalf("%s %s: %v\n%s", r.Request.Method, r.Request.URL.Path, err, r.Body)
+	}
+	if got != "" {
+		r.t.Fatalf("%s %s: %s = %s, want %s", r.Request.Method, r.Request.URL.Path, path, got, wantJSON)
+	}
+	return r
+}
+
+func jsonPathMatch(body []byte, path string, want any) (mismatch, wantJSON string, err error) {
+	root, err := exactJSON(body)
+	if err != nil {
+		return "", "", fmt.Errorf("decode body: %w", err)
+	}
+	got := root
 	for seg := range strings.SplitSeq(path, ".") {
 		switch v := got.(type) {
 		case map[string]any:
 			var ok bool
 			if got, ok = v[seg]; !ok {
-				r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+				return "", "", fmt.Errorf("no %q in body", path)
 			}
 		case []any:
 			i, err := strconv.Atoi(seg)
 			if err != nil || i < 0 || i >= len(v) {
-				r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+				return "", "", fmt.Errorf("no %q in body", path)
 			}
 			got = v[i]
 		default:
-			r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+			return "", "", fmt.Errorf("no %q in body", path)
 		}
 	}
 	data, err := json.Marshal(want)
 	if err != nil {
-		r.t.Fatalf("tjtest: encode %v: %v", want, err)
+		return "", "", fmt.Errorf("encode %v: %w", want, err)
 	}
-	var norm any
-	if err := json.Unmarshal(data, &norm); err != nil {
-		r.t.Fatalf("tjtest: %v", err)
+	norm, err := exactJSON(data)
+	if err != nil {
+		return "", "", err
 	}
-	if !reflect.DeepEqual(got, norm) {
-		r.t.Fatalf("%s %s: %s = %v, want %v", r.Request.Method, r.Request.URL.Path, path, got, norm)
+	if exactEqual(got, norm) {
+		return "", string(data), nil
 	}
-	return r
+	gotJSON, _ := json.Marshal(got)
+	return string(gotJSON), string(data), nil
+}
+
+func exactJSON(data []byte) (any, error) {
+	dec := jsontext.NewDecoder(bytes.NewReader(data))
+	v, err := readExact(dec)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.ReadToken(); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("trailing data after JSON value")
+	}
+	return v, nil
+}
+
+type exactNumber struct {
+	raw string
+	rat *big.Rat
+}
+
+func (n exactNumber) MarshalJSON() ([]byte, error) { return []byte(n.raw), nil }
+
+func readExact(dec *jsontext.Decoder) (any, error) {
+	tok, err := dec.ReadToken()
+	if err != nil {
+		return nil, err
+	}
+	switch tok.Kind() {
+	case '{':
+		m := map[string]any{}
+		for dec.PeekKind() != '}' {
+			name, err := dec.ReadToken()
+			if err != nil {
+				return nil, err
+			}
+			if m[name.String()], err = readExact(dec); err != nil {
+				return nil, err
+			}
+		}
+		_, err := dec.ReadToken()
+		return m, err
+	case '[':
+		list := []any{}
+		for dec.PeekKind() != ']' {
+			v, err := readExact(dec)
+			if err != nil {
+				return nil, err
+			}
+			list = append(list, v)
+		}
+		_, err := dec.ReadToken()
+		return list, err
+	case '"':
+		return tok.String(), nil
+	case '0':
+		rat, ok := new(big.Rat).SetString(tok.String())
+		if !ok {
+			return nil, fmt.Errorf("bad number %s", tok.String())
+		}
+		return exactNumber{tok.String(), rat}, nil
+	case 't', 'f':
+		return tok.Bool(), nil
+	}
+	return nil, nil
+}
+
+func exactEqual(a, b any) bool {
+	switch a := a.(type) {
+	case map[string]any:
+		b, ok := b.(map[string]any)
+		if !ok || len(a) != len(b) {
+			return false
+		}
+		for k, v := range a {
+			if w, ok := b[k]; !ok || !exactEqual(v, w) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		b, ok := b.([]any)
+		return ok && slices.EqualFunc(a, b, exactEqual)
+	case exactNumber:
+		b, ok := b.(exactNumber)
+		return ok && a.rat.Cmp(b.rat) == 0
+	}
+	return a == b
 }
 
 type Multipart struct {
