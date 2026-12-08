@@ -41,13 +41,16 @@ func main() {
 		Migrations(db.Migrations).
 		Routes(routes.Register).
 		Commands(commands.SetPassword()).
+		Jobs(jobs.All...).
+		Schedule(jobs.Schedule...).
 		Frontend(dist).
 		Run()
 }
 ```
 
 The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create`,
-`version` and the app's [commands](#commands). Migrations run only with an
+`queue work|failed|retry|forget|flush|clear`, `schedule list`, `version` and the
+app's [commands](#commands). Migrations run only with an
 explicit `migrate up`.
 
 ### Settings
@@ -69,7 +72,8 @@ func Get(c context.Context) *Settings { return tj.SettingsOf[Settings](c) }
 reported at once at boot. From the environment: `SECRET_KEY` (≥ 32 chars; HKDF
 subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`
 (required by `serve`; `.example.com` matches subdomains, `*` any), `TRUSTED_PROXIES`,
-`CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`. Everything else
+`CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`, `WORKERS` (jobs
+`serve` runs at once; 0) and `QUEUES` (priority order; every queue). Everything else
 (TTLs, limits, timeouts, CSP, log level) is a field set in code.
 
 ### Services
@@ -321,6 +325,98 @@ scaffold's `handlers/auth.go` and `db/users.go` are yours.
 `Put`, `Get`, `Delete`, `Exists`, `URL`. Store uploads with `Upload.Store`.
 `URL` signs a tj URL for local disk and presigns for S3.
 
+### Jobs — `tj/queue`
+
+Background jobs live in the `jobs` table of your database and run on workers
+that claim them with `FOR UPDATE SKIP LOCKED`. A job is a struct with a `Handle`
+method; its exported fields are stored as JSON, so give it IDs, not open
+resources. List every job in `app.Jobs`: a worker finds a job's type by its
+name, which is the type's name (`SendWelcome`) unless it has a `Kind() string`
+method. Two job types with the same name panic at startup.
+
+```go
+type SendWelcome struct {
+	UserID uuid.UUID
+}
+
+func (j SendWelcome) Handle(ctx context.Context) error {
+	user, err := db.FindUser(ctx, j.UserID)
+	if err != nil {
+		return err
+	}
+	return services.From(ctx).Mail.Welcome(ctx, user.Email)
+}
+
+func (SendWelcome) Options() queue.Options { // optional
+	return queue.Options{Queue: "mail", Tries: 5, Backoff: []time.Duration{10 * time.Second, time.Minute}, Timeout: 2 * time.Minute}
+}
+
+id, err := queue.Dispatch(c, jobs.SendWelcome{UserID: user.ID})
+queue.Dispatch(c, job, queue.Delay(10*time.Minute))     // or queue.At(t)
+queue.Dispatch(c, job, queue.On("high"))                // overrides Options().Queue
+```
+
+- **Transactions:** inside `pg.Tx`, `Dispatch` inserts with the transaction, so the
+  job exists only if the transaction commits and a worker never sees it before
+  your rows. Workers wake on `NOTIFY` at commit and poll every 2s for delayed jobs.
+- **Options:** `Queue` (`default`), `Tries` (1), `Backoff` (the wait before each
+  retry, the last repeating; none), `Timeout` (1m; the job's `ctx` ends, so pass
+  it on). The worker reads `Options` from the job it runs, so a deploy changes
+  jobs already queued.
+- **Outcomes:** `nil` deletes the job. An error retries it while tries remain, or
+  fails it. `queue.Fail(err)` fails it now; `queue.Release(d)` runs it again after
+  `d` without using a try. Panics are recovered and count as errors
+  (`*queue.PanicError` has the stack); a timeout is `*queue.TimeoutError`.
+- **Failures** move the job to `failed_jobs`, call its optional
+  `Failed(ctx, err) error`, and log one ERROR line `job failed` with `job`,
+  `job_id`, `queue`, `attempt` and `err`. A retry is a WARN line, a success INFO.
+- **Inside a job**, `ctx` carries the settings, pool, storage, services and a
+  logger tagged with the job; `queue.AttemptOf(ctx)` gives its `ID`, `Kind`,
+  `Queue` and attempt `Number`. The job ID makes a good idempotency key.
+- **Crashes:** a running job holds a one-minute lease that its worker renews; if
+  the worker dies, another claims the job when the lease ends, and that lost run
+  counts as a try (`queue.ErrAbandoned` when none remain). On SIGTERM a worker
+  stops claiming, waits `ShutdownTimeout` for running jobs, then cancels them and
+  gives the try back. Jobs can run twice, so make them idempotent.
+
+#### Workers
+
+`WORKERS=4` makes `serve` run four jobs at once beside the HTTP server (the
+scaffold's `.env` sets 2 for `tj dev`). To scale them apart, run workers on
+their own:
+
+```sh
+shop queue work                                 # WORKERS jobs at once (or 1), QUEUES or every queue
+shop queue work --queue high,default --concurrency 8   # drain high before default
+shop queue work --stop-when-empty               # exit once nothing is ready (CI, cron)
+```
+
+A worker logs JSON on stdout like `serve` when stderr isn't a terminal. Restart
+workers on deploy like the server; SIGTERM drains them.
+
+`queue failed` lists failed jobs; `queue retry <id>... | all` queues them again
+with fresh tries; `queue forget <id>...` and `queue flush [--hours N]` delete
+them; `queue clear <queue>` deletes a queue's jobs.
+
+#### Schedule
+
+Every process that runs workers also runs the schedule, and each run is queued
+exactly once however many there are. A run that was due while no worker was up
+is queued once when one starts.
+
+```go
+var Schedule = []*queue.Periodic{
+	queue.Every(5*time.Minute, SyncFeeds{}),                        // :00, :05, … (UTC)
+	queue.Cron("0 3 * * *", PruneSessions{}),                        // 03:00 UTC
+	queue.Cron("30 9 * * mon-fri", SendDigest{}).In(newYork),        // 5 fields, names, @daily
+}
+```
+
+A scheduled job is registered automatically. Its name (type plus non-empty
+fields) and spec identify it in `job_schedules`, so `queue.Every(time.Hour,
+Report{Kind: "sales"})` and `Report{Kind: "ops"}` are separate schedules.
+`schedule list` prints each one's next and last run.
+
 ### Commands
 
 App commands are urfave/cli v3 commands registered with `Commands(...)`; flags,
@@ -393,6 +489,16 @@ func TestMe(t *testing.T) {
 		AssertInvalidMessage("title", "is required"). // a message contains the text
 		AssertValid("body")                           // no errors for body
 }
+```
+
+Jobs don't run on their own in tests. `tt.RunJobs()` runs every ready job,
+including retries and jobs they dispatch, until none is left; failures are in
+`tt.Reported()`. `tt.Queued[J]()` decodes the queued jobs of a type:
+
+```go
+tt.Client.Post("/api/invites", body).AssertStatus(http.StatusCreated)
+tt.AssertQueued[jobs.SendInvite](func(j jobs.SendInvite) bool { return j.Email == "ada@example.com" })
+tt.RunJobs().AssertNothingReported()
 ```
 
 `AssertInvalid(fields...)` needs an `errors` body with every field;

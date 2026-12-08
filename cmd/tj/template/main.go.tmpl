@@ -8,6 +8,7 @@ import (
 
 	"[[.Module]]/commands"
 	"[[.Module]]/db"
+	"[[.Module]]/jobs"
 	"[[.Module]]/routes"
 	"[[.Module]]/services"
 	"[[.Module]]/settings"
@@ -22,6 +23,8 @@ func main() {
 		Migrations(db.Migrations).
 		Routes(routes.Register).
 		Commands(commands.SetPassword()).
+		Jobs(jobs.All...).
+		Schedule(jobs.Schedule...).
 [[- if not .APIOnly]]
 		Frontend(dist).
 [[- end]]

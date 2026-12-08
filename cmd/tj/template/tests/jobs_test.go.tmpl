@@ -1,0 +1,29 @@
+package tests
+
+import (
+	"testing"
+
+	"github.com/oldani/tj/queue"
+	"github.com/oldani/tj/tjtest"
+
+	"[[.Module]]/jobs"
+)
+
+func TestPruneSessions(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("ada@example.com", "correct horse")
+	tt.Exec(`INSERT INTO sessions (user_id, kind, token_hash, expires_at)
+		VALUES ($1, 'cookie', 'expired', now() - interval '1 hour'), ($1, 'cookie', 'live', now() + interval '1 hour')`, id)
+
+	if _, err := queue.Dispatch(tt.Ctx, jobs.PruneSessions{}); err != nil {
+		t.Fatal(err)
+	}
+	tt.AssertQueued[jobs.PruneSessions]()
+	tt.RunJobs().AssertNothingReported()
+
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions`); n != 1 {
+		t.Fatalf("%d sessions left, want 1", n)
+	}
+	tt.Command("schedule", "list").AssertSuccessful().AssertOutputContains("PruneSessions every 1h0m0s")
+}

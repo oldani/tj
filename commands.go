@@ -84,7 +84,7 @@ func (a *App) builtins(open opener) []*cli.Command {
 	migrate := func(fn func(context.Context, *Instance, *cli.Command) error) cli.ActionFunc {
 		return withInstance(open, false, fn)
 	}
-	return []*cli.Command{
+	return append([]*cli.Command{
 		{
 			Name:   "serve",
 			Usage:  "Run the HTTP server",
@@ -122,7 +122,7 @@ func (a *App) builtins(open opener) []*cli.Command {
 				return nil
 			},
 		},
-	}
+	}, a.queueCommands(open)...)
 }
 
 func (a *App) command(open opener) *cli.Command {

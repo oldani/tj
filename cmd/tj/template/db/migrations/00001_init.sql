@@ -30,7 +30,43 @@ CREATE TABLE tls_certs (
     updated_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- Background jobs (tj/queue). run_at is when a job may next run; while a worker
+-- runs it, run_at is the end of the worker's lease.
+CREATE TABLE jobs (
+    id         uuid PRIMARY KEY DEFAULT uuidv7(),
+    queue      text NOT NULL,
+    kind       text NOT NULL,
+    payload    jsonb NOT NULL,
+    attempts   int NOT NULL DEFAULT 0,
+    run_at     timestamptz NOT NULL DEFAULT now(),
+    last_error text,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX jobs_queue_run_at_idx ON jobs (queue, run_at);
+CREATE INDEX jobs_run_at_idx ON jobs (run_at);
+
+CREATE TABLE failed_jobs (
+    id         uuid PRIMARY KEY,
+    queue      text NOT NULL,
+    kind       text NOT NULL,
+    payload    jsonb NOT NULL,
+    attempts   int NOT NULL,
+    error      text NOT NULL,
+    created_at timestamptz NOT NULL,
+    failed_at  timestamptz NOT NULL DEFAULT now()
+);
+
+-- Last run of each scheduled job, so only one worker queues each run.
+CREATE TABLE job_schedules (
+    name        text PRIMARY KEY,
+    last_run_at timestamptz,
+    created_at  timestamptz NOT NULL DEFAULT now()
+);
+
 -- +goose Down
+DROP TABLE job_schedules;
+DROP TABLE failed_jobs;
+DROP TABLE jobs;
 DROP TABLE tls_certs;
 DROP TABLE sessions;
 DROP TABLE users;

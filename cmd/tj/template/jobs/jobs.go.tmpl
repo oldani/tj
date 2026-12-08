@@ -1,0 +1,15 @@
+package jobs
+
+import (
+	"time"
+
+	"github.com/oldani/tj/queue"
+)
+
+var All = []queue.Job{
+	PruneSessions{},
+}
+
+var Schedule = []*queue.Periodic{
+	queue.Every(time.Hour, PruneSessions{}),
+}

@@ -46,6 +46,8 @@ type Settings struct {
 	TLSDomains     []string
 	Storage        string
 	S3             S3
+	Workers        int
+	Queues         []string
 
 	LogLevel          slog.Level
 	AccessTokenTTL    time.Duration

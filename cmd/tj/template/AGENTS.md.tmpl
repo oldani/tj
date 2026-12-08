@@ -7,7 +7,7 @@ The Solid frontend lives in `web/`; read `web/AGENTS.md` before touching it.
 
 Read tj's README for the version in `go.mod` before writing Go code:
 `$(go list -m -f '{{.Dir}}' github.com/oldani/tj)/README.md`. It covers settings,
-services, middleware, handlers, input binding, uploads, data, auth, storage and tests.
+services, middleware, handlers, input binding, uploads, data, auth, storage, jobs and tests.
 
 ## Commands
 
@@ -15,6 +15,8 @@ services, middleware, handlers, input binding, uploads, data, auth, storage and 
 tj dev                          # Postgres (Docker) + Go with live reload[[if not .APIOnly]] + Vite[[end]]
 tj migrate up                   # apply migrations; never automatic
 tj migrate create <name>        # new SQL migration in db/migrations
+tj queue work                   # run jobs in a separate process (`tj dev` already runs WORKERS)
+tj queue failed                 # list failed jobs; `tj queue retry <id>|all` queues them again
 tj lint && tj fmt               # run both before finishing
 go test ./...                   # black-box tests in tests/ (needs Docker)
 ```
@@ -29,6 +31,7 @@ go test ./...                   # black-box tests in tests/ (needs Docker)
 | `routes/routes.go` | middleware stack and every route (API under `/api`) |
 | `handlers/<feature>.go` | one file per feature; input structs separate from models |
 | `db/<table>.go` | model struct + query functions with inline SQL |
+| `jobs/<feature>.go` | background jobs; list each in `jobs.All`, periodic ones in `jobs.Schedule` |
 | `commands/` | CLI commands, registered in `main.go` and `tests/main_test.go`; results to `cmd.Root().Writer`, messages to `ErrWriter` |
 | `tests/` | black-box HTTP and command tests with `tjtest` |
 | `<integration>/` | one package per external API (`billing/`, `search/`, …) |

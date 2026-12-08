@@ -64,7 +64,8 @@ func newServices(ctx context.Context) (*services, error) {
 }
 
 func newApp() *tj.App {
-	return tj.New(newSettings).Services(newServices).Migrations(migrations).Frontend(frontend).Routes(routes).Commands(commands()...)
+	return tj.New(newSettings).Services(newServices).Migrations(migrations).Frontend(frontend).Routes(routes).Commands(commands()...).
+		Jobs(testJobs...).Schedule(testSchedule...)
 }
 
 type item struct {

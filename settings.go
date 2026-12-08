@@ -2,6 +2,7 @@ package tj
 
 import (
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ func Defaults() Settings {
 			AccessKey: EnvOr("S3_ACCESS_KEY", ""),
 			SecretKey: EnvOr("S3_SECRET_KEY", ""),
 		},
+		Workers: envCount("WORKERS"),
+		Queues:  core.List(EnvOr("QUEUES", "")),
 
 		LogLevel:          slog.LevelInfo,
 		AccessTokenTTL:    15 * time.Minute,
@@ -57,5 +60,15 @@ func Defaults() Settings {
 }
 
 func Env(name string) string { return core.Env(name) }
+
+func envCount(name string) int {
+	v := EnvOr(name, "0")
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		core.Invalid(name, "must be a whole number, got "+strconv.Quote(v))
+		return 0
+	}
+	return n
+}
 
 func EnvOr(name, def string) string { return core.EnvOr(name, def) }

@@ -1,0 +1,14 @@
+package jobs
+
+import (
+	"context"
+
+	"[[.Module]]/db"
+)
+
+type PruneSessions struct{}
+
+func (PruneSessions) Handle(ctx context.Context) error {
+	_, err := db.PruneSessions(ctx)
+	return err
+}

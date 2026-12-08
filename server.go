@@ -14,6 +14,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/oldani/tj/api"
+	"github.com/oldani/tj/queue"
 	"github.com/oldani/tj/storage"
 )
 
@@ -112,7 +113,35 @@ func (i *Instance) serve(ctx context.Context) error {
 		servers = append(servers, newServer(":"+s.Port, h))
 		log.Info("listening", "addr", "http://localhost:"+s.Port, "mode", string(s.Mode), "version", version)
 	}
-	return runServers(ctx, servers, s.ShutdownTimeout, log)
+	stopWorkers := i.startWorkers(ctx)
+	return errors.Join(runServers(ctx, servers, s.ShutdownTimeout, log), stopWorkers())
+}
+
+func (i *Instance) startWorkers(ctx context.Context) func() error {
+	s := i.Settings
+	if s.Workers == 0 {
+		if i.app.jobs.Len() > 0 {
+			i.Logger.Info("no workers in this process; set WORKERS or run `" + i.app.name + " queue work`")
+		}
+		return func() error { return nil }
+	}
+	ctx, cancel := context.WithCancel(i.Attach(ctx))
+	done := make(chan error, 1)
+	go func() {
+		done <- queue.Work(ctx, queue.Worker{Queues: s.Queues, Concurrency: s.Workers, Schedule: i.app.schedule})
+	}()
+	i.Logger.Info("working", "jobs", s.Workers, "queues", queuesLabel(s.Queues), "schedules", len(i.app.schedule))
+	return func() error {
+		cancel()
+		return <-done
+	}
+}
+
+func queuesLabel(queues []string) string {
+	if len(queues) == 0 {
+		return "all"
+	}
+	return strings.Join(queues, ",")
 }
 
 func runServers(ctx context.Context, servers []*http.Server, timeout time.Duration, log *slog.Logger) error {
