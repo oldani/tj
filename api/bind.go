@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"mime"
@@ -40,15 +41,22 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 		if err != nil {
 			return readError(err)
 		}
+		files := 0
+		for _, fs := range form.File {
+			files += len(fs)
+		}
+		if limit := core.LimitsOf(c).Files; limit > 0 && files > limit {
+			return Abort(http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload at most %d files at once.", limit))
+		}
 		decodeForm(in, form.Value, form.File, errs)
 	case ctype == "application/x-www-form-urlencoded":
-		r.Body = http.MaxBytesReader(c.Writer, r.Body, core.From(c).MaxBodySize)
+		r.Body = http.MaxBytesReader(c.Writer, r.Body, core.LimitsOf(c).Body)
 		if err := r.ParseForm(); err != nil {
 			return readError(err)
 		}
 		decodeForm(in, r.PostForm, nil, errs)
 	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
-		body := http.MaxBytesReader(c.Writer, r.Body, core.From(c).MaxBodySize)
+		body := http.MaxBytesReader(c.Writer, r.Body, core.LimitsOf(c).Body)
 		if err := json.UnmarshalRead(body, in, json.WithUnmarshalers(collectTypeErrors(errs))); err != nil {
 			return decodeError(err, errs)
 		}

@@ -110,7 +110,7 @@ func (u *Upload) Store(ctx context.Context, dir string) (string, error) {
 }
 
 func (u *Upload) StoreAs(ctx context.Context, key string) error {
-	if u.Size > core.From(ctx).MaxUploadSize {
+	if u.Size > core.LimitsOf(ctx).Upload {
 		return storage.ErrTooLarge
 	}
 	f, err := u.Open()

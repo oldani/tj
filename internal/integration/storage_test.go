@@ -96,6 +96,27 @@ func TestUploadStoreNamesBySniffedType(t *testing.T) {
 		AssertInvalidMessage("file", "The file field is required.")
 }
 
+func TestRouteLimits(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t, func(s *tj.Settings) {
+		s.MaxUploadSize = 1 << 20
+		s.MaxUploadFiles = 2
+	})
+	file := make([]byte, 2<<20)
+	tt.Client.Post("/api/upload", tjtest.Form().File("file", "a.bin", file)).
+		AssertStatus(http.StatusRequestEntityTooLarge)
+	tt.Client.Post("/api/big/upload", tjtest.Form().File("file", "a.bin", file)).
+		AssertStatus(http.StatusCreated)
+
+	three := tjtest.Form().File("file", "a.txt", []byte("a")).File("file", "b.txt", []byte("b")).File("other", "c.txt", []byte("c"))
+	tt.Client.Post("/api/upload", three).AssertStatus(http.StatusRequestEntityTooLarge)
+	tt.Client.Post("/api/big/upload", three).AssertStatus(http.StatusCreated)
+
+	post := map[string]any{"title": "Hi", "author": map[string]string{"name": strings.Repeat("a", 2<<20)}}
+	tt.Client.Post("/api/posts", post).AssertStatus(http.StatusRequestEntityTooLarge)
+	tt.Client.Post("/api/big/posts", post).AssertStatus(http.StatusCreated)
+}
+
 func TestUploadTooLarge(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t, func(s *tj.Settings) { s.MaxUploadSize = 4 })

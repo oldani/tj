@@ -109,13 +109,7 @@ func routes(ctx context.Context, root *Router) {
 	r.GET("/greet/:name", func(c *gin.Context) Response {
 		return OK(map[string]string{"greeting": tj.ServicesOf[services](c).Greeter.Greet(c.Param("name"))})
 	})
-	r.POST("/posts", func(c *gin.Context) Response {
-		var in createPost
-		if res := Bind(c, &in); res != nil {
-			return res
-		}
-		return Created(in)
-	})
+	r.POST("/posts", createPostHandler)
 	r.GET("/empty", func(c *gin.Context) Response {
 		var none []string
 		return OK(map[string]any{"items": none})
@@ -141,29 +135,10 @@ func routes(ctx context.Context, root *Router) {
 	})
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
 	r.GET("/oops", func(*gin.Context) Response { return Error(errors.New("secret detail")) })
-	r.POST("/upload", func(c *gin.Context) Response {
-		var in struct {
-			File *Upload `json:"file" binding:"required"`
-			Name string  `json:"name"`
-		}
-		if res := Bind(c, &in); res != nil {
-			return res
-		}
-		key := "uploads/" + in.File.Name
-		if in.Name == "random" {
-			var err error
-			if key, err = in.File.Store(c, "uploads"); err != nil {
-				return Error(err)
-			}
-		} else if err := in.File.StoreAs(c, key); err != nil {
-			return Error(err)
-		}
-		url, err := storage.URL(c, key, time.Minute)
-		if err != nil {
-			return Error(err)
-		}
-		return Created(map[string]string{"key": key, "url": url})
-	})
+	r.POST("/upload", upload)
+	big := r.Group("/big", Limit(Limits{Body: 3 << 20, Upload: 3 << 20, Files: 3}))
+	big.POST("/upload", upload)
+	big.POST("/posts", createPostHandler)
 	r.GET("/files/*key", func(c *gin.Context) Response { return File(c.Param("key")[1:]) })
 	r.GET("/download/*key", func(c *gin.Context) Response { return Download(c.Param("key")[1:], "report.txt") })
 
@@ -234,3 +209,35 @@ func routes(ctx context.Context, root *Router) {
 }
 
 func ctx(t *tjtest.T) context.Context { return t.Ctx }
+
+func createPostHandler(c *gin.Context) Response {
+	var in createPost
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	return Created(in)
+}
+
+func upload(c *gin.Context) Response {
+	var in struct {
+		File *Upload `json:"file" binding:"required"`
+		Name string  `json:"name"`
+	}
+	if res := Bind(c, &in); res != nil {
+		return res
+	}
+	key := "uploads/" + in.File.Name
+	if in.Name == "random" {
+		var err error
+		if key, err = in.File.Store(c, "uploads"); err != nil {
+			return Error(err)
+		}
+	} else if err := in.File.StoreAs(c, key); err != nil {
+		return Error(err)
+	}
+	url, err := storage.URL(c, key, time.Minute)
+	if err != nil {
+		return Error(err)
+	}
+	return Created(map[string]string{"key": key, "url": url})
+}

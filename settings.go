@@ -44,6 +44,7 @@ func Defaults() Settings {
 		AccessTokenTTL:    15 * time.Minute,
 		SessionTTL:        720 * time.Hour,
 		MaxUploadSize:     32 << 20,
+		MaxUploadFiles:    20,
 		MaxBodySize:       1 << 20,
 		StoragePath:       "storage",
 		CSP:               DefaultCSP,

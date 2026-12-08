@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"mime"
 	"net"
 	"net/http"
 	"strings"
@@ -32,6 +31,7 @@ func (i *Instance) Handler() (http.Handler, error) {
 
 	e.GET("/health", i.health)
 	e.HEAD("/health", i.health)
+	e.Use(api.Limit(api.Limits{}))
 
 	r := api.NewRouter(&e.RouterGroup)
 	for _, fn := range i.app.routes {
@@ -49,16 +49,10 @@ func (i *Instance) Handler() (http.Handler, error) {
 		e.NoRoute(api.Wrap(func(*gin.Context) api.Response { return api.Abort(http.StatusNotFound) }))
 	}
 
-	maxUpload := s.MaxUploadSize + multipartOverhead
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if ctype, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type")); ctype == "multipart/form-data" {
-			r.Body = http.MaxBytesReader(w, r.Body, maxUpload)
-		}
 		e.ServeHTTP(w, r.WithContext(i.Attach(r.Context())))
 	}), nil
 }
-
-const multipartOverhead = 1 << 20
 
 func (i *Instance) health(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c, time.Second)

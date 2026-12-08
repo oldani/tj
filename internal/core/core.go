@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/hkdf"
 	"crypto/sha256"
+	"io"
 	"log/slog"
 	"os"
 	"slices"
@@ -50,6 +51,7 @@ type Settings struct {
 	AccessTokenTTL    time.Duration
 	SessionTTL        time.Duration
 	MaxUploadSize     int64
+	MaxUploadFiles    int
 	MaxBodySize       int64
 	StoragePath       string
 	CSP               string
@@ -146,7 +148,36 @@ type (
 	servicesKey struct{}
 	loggerKey   struct{}
 	userKey     struct{}
+	limitsKey   struct{}
+	bodyKey     struct{}
 )
+
+type Limits struct {
+	Body   int64
+	Upload int64
+	Files  int
+}
+
+func WithLimits(ctx context.Context, l Limits) context.Context {
+	return context.WithValue(ctx, limitsKey{}, l)
+}
+
+func LimitsOf(ctx context.Context) Limits {
+	if l, ok := ctx.Value(limitsKey{}).(Limits); ok {
+		return l
+	}
+	s := From(ctx)
+	return Limits{Body: s.MaxBodySize, Upload: s.MaxUploadSize, Files: s.MaxUploadFiles}
+}
+
+func WithBody(ctx context.Context, body io.ReadCloser) context.Context {
+	return context.WithValue(ctx, bodyKey{}, body)
+}
+
+func Body(ctx context.Context) (io.ReadCloser, bool) {
+	b, ok := ctx.Value(bodyKey{}).(io.ReadCloser)
+	return b, ok
+}
 
 func WithSettings(ctx context.Context, app Provider) context.Context {
 	return context.WithValue(ctx, settingsKey{}, app)

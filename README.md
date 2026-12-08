@@ -139,7 +139,7 @@ that take cross-site form posts (webhooks) by pattern, e.g.
 middleware. The CSRF check covers every unsafe request without a bearer
 token — including login and registration, which have no cookie yet: the body
 must be JSON or multipart and the request same-origin (or a CORS origin).
-Multipart bodies are capped at `MaxUploadSize` (plus 1 MiB) before anything parses them. `/health` pings the database. The API lives under `/api`; everything else
+Request bodies are capped before anything reads them: `MaxBodySize` (1 MiB), or `MaxUploadSize` (32 MiB, plus 1 MiB) and `MaxUploadFiles` (20) for multipart. Raise or lower them for a group with `api.Limit(api.Limits{Upload: 512 << 20})`; read bodies only in route or group middleware, since root middleware runs under the defaults. `/health` pings the database. The API lives under `/api`; everything else
 is the SPA (HTML navigations get `index.html`, `/assets/*` is immutable, `.br`/`.gz`
 siblings are served by `Accept-Encoding`); API-only apps answer unknown paths
 with a JSON 404. With `TLS_DOMAINS` set, Let's Encrypt certificates come from

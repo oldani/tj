@@ -67,7 +67,7 @@ storage/                local storage (gitignored)
 - Go code, not files: `settings.New(mode tj.Mode) Settings` starts from `tj.Defaults()` (reads tj's env vars). `tj.Env("X")` = required, `tj.EnvOr("X", def)` = optional; all missing vars reported together at boot, then exit.
 - Carried on the request context: `settings.Get(c)`.
 - **Env** (secret or per-deployment): `SECRET_KEY` (HKDF-derived subkeys for JWT and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`, `TRUSTED_PROXIES`, `CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY`, `S3_SECRET_KEY`.
-- **Code** (behavior): log level, access-token TTL (15m), session TTL (720h), max upload size, storage path, CSP override, server timeouts (read-header 5s, read 30s, write 60s, idle 120s), shutdown timeout 15s, JSON body limit 1 MB.
+- **Code** (behavior): log level, access-token TTL (15m), session TTL (720h), max upload size (32 MiB) and files (20), storage path, CSP override, server timeouts (read-header 5s, read 30s, write 60s, idle 120s), shutdown timeout 15s, JSON body limit 1 MB.
 
 ## 6.1 Services
 - Shared dependencies built once per boot: `App.Services[T](func(ctx) (*T, error))` (a generic method), read with `tj.ServicesOf[T](ctx)`, wrapped by the app as `services.From(c)`.
@@ -81,7 +81,7 @@ storage/                local storage (gitignored)
 ## 7. HTTP
 - Middleware lives in `github.com/oldani/tj/middleware` and is wired by the app in `routes.Register`, not hidden in tj. `App.Routes(fn)` gets the root router and the boot context (`settings.Get(ctx)`); tests share the same function, so they run the same stack. App middleware is a plain `gin.HandlerFunc` on `r.Use` or a group.
 - Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)` → `CSRF(s.CORSOrigins, exempt...)`. CSRF covers every route; routes that take cross-site form posts (webhooks) are exempted by ServeMux pattern, e.g. `CSRF(s.CORSOrigins, "/hooks/")`.
-- tj still owns the plumbing: request context (settings, pool, disk, logger, services), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
+- tj still owns the plumbing: request context (settings, pool, disk, logger, services), body limits (`api.Limit(api.Limits{})` on the engine, after `/health`: `MaxBodySize`, or `MaxUploadSize` + 1 MiB for multipart, wrapped before any handler reads; route groups rewrap the *original* body with `api.Limit(api.Limits{…})`, so they can raise limits too, and `Bind`, the file count and `Upload.Store` read the effective limits from the context), `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
   - Trusted hosts: `Settings.HostAllowlist()` = `ALLOWED_HOSTS` + `TLS_DOMAINS` (+ localhost in dev); nil (any host) in test mode or when `ALLOWED_HOSTS` contains `*`. A leading dot matches the domain and its subdomains. Others → 400. `TRUSTED_PROXIES` controls client IP.
   - Security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (overridable), HSTS only with TLS.
   - CORS: off unless `CORS_ORIGINS` is set; credentials only for listed origins.
@@ -132,7 +132,7 @@ storage/                local storage (gitignored)
 - Out: email verification, SMTP, lockout, roles.
 
 ## 11. Storage — `github.com/oldani/tj/storage`
-- `Put(c, key, r)`, `Get(c, key)`, `Delete`, `Exists`, `URL(c, key, ttl)`. Uploads are `*api.Upload` fields bound by `Bind`; `Upload.Store(c, dir)` writes `dir/<uuidv7>.<sniffed ext>` (never the client's name) and `StoreAs(c, key)` a chosen key, both enforcing `MaxUploadSize`.
+- `Put(c, key, r)`, `Get(c, key)`, `Delete`, `Exists`, `URL(c, key, ttl)`. Uploads are `*api.Upload` fields bound by `Bind`; `Upload.Store(c, dir)` writes `dir/<uuidv7>.<sniffed ext>` (never the client's name) and `StoreAs(c, key)` a chosen key, both enforcing the route's upload limit.
 - Drivers: local disk (`os.Root`, signed tj URLs) or S3-compatible (presigned URLs). Disk found through the context.
 - Keys only; no metadata table. Serving via `api.File` / `api.Download`; served files get `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` so uploaded HTML or SVG can't run scripts on the app origin.
 - S3 `Put` spools non-seekable readers to a temp file: the SDK only signs seekable bodies.
