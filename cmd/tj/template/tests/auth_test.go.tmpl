@@ -37,12 +37,10 @@ func TestTokenWrongPassword(t *testing.T) {
 	tt := tjtest.New(t)
 	tt.CreateUser("ada@example.com", "correct horse")
 
-	res := tt.Client.Post("/api/auth/token", map[string]string{
+	tt.Client.Post("/api/auth/token", map[string]string{
 		"email": "ada@example.com", "password": "wrong",
-	}).AssertStatus(http.StatusUnprocessableEntity)
-	if msg := res.Map()["message"]; msg != "These credentials do not match our records." {
-		t.Fatalf("message = %v", msg)
-	}
+	}).AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("email", "These credentials do not match our records.")
 }
 [[- else]]
 func TestRegisterLoginLogout(t *testing.T) {
@@ -53,10 +51,7 @@ func TestRegisterLoginLogout(t *testing.T) {
 		"name": "Ada", "email": "Ada@Example.com", "password": "correct horse",
 	}).AssertStatus(http.StatusCreated)
 
-	me := tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK).Map()
-	if me["email"] != "ada@example.com" {
-		t.Fatalf("email = %v", me["email"])
-	}
+	me := tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK).AssertJSONPath("email", "ada@example.com").Map()
 	if _, leaked := me["passwordHash"]; leaked {
 		t.Fatal("password hash in response")
 	}
@@ -74,11 +69,11 @@ func TestRegisterValidation(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
 
-	res := tt.Client.Post("/api/auth/register", map[string]string{"email": "nope"}).
-		AssertStatus(http.StatusUnprocessableEntity).Map()
-	if res["message"] != "The name field is required. (and 2 more errors)" {
-		t.Fatalf("message = %v", res["message"])
-	}
+	tt.Client.Post("/api/auth/register", map[string]string{"email": "nope"}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalid("name", "password").
+		AssertInvalidMessage("email", "must be a valid email address").
+		AssertJSONPath("message", "The name field is required. (and 2 more errors)")
 }
 
 func TestLoginAs(t *testing.T) {

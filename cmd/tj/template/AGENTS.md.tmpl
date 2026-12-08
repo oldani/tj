@@ -87,7 +87,9 @@ Migrations don't build them.
 
 `tjtest.New(t)` gives each test a fresh database and its own app and services,
 so tests run with `t.Parallel()`. Use `tt.Client` (`LoginAs`, `WithToken`,
-`Get`/`Post`/…, `AssertStatus`, `JSON`), `tt.CreateUser` and `tt.Ctx` for direct
+`Get`/`Post`/…, then `AssertStatus`, `AssertInvalid(fields…)`,
+`AssertInvalidMessage(field, substr)`, `AssertValid(fields…)`,
+`AssertJSONPath("user.email", want)`, `JSON`), `tt.CreateUser` and `tt.Ctx` for direct
 queries. Replace a dependency before the first request:
 `services.From(tt.Ctx).Geocoder = fakeGeocoder{}`, or point a client at an
 `httptest.Server`.

@@ -145,7 +145,7 @@ storage/                local storage (gitignored)
 - Dev: Vite on `:5173` proxies `/api` → Go `:8080`, preserving `Host`.
 
 ## 14. Testing & deploy
-- `tjtest` (library): `tests/main_test.go` `TestMain` starts `postgres:19` via testcontainers-go, migrates a template DB; `tjtest.New(t)` clones it (`CREATE DATABASE … TEMPLATE`) and returns an app + HTTP client with a login helper. Parallel-safe. The client uses `localhost` instead of `127.0.0.1`, because cookie jars (like browsers) send Secure cookies over plain HTTP only to localhost. No frontend tests.
+- `tjtest` (library): `tests/main_test.go` `TestMain` starts `postgres:19` via testcontainers-go, migrates a template DB; `tjtest.New(t)` clones it (`CREATE DATABASE … TEMPLATE`) and returns an app + HTTP client with a login helper and assertions (`AssertStatus`, `AssertInvalid`, `AssertInvalidMessage`, `AssertValid`, `AssertJSONPath`). Parallel-safe. The client uses `localhost` instead of `127.0.0.1`, because cookie jars (like browsers) send Secure cookies over plain HTTP only to localhost. No frontend tests.
 - Dockerfile: `node:26` → `golang:1.27` → distroless static, non-root; entrypoint = binary (`serve` default). Deploy runs `migrate up` as a separate step.
 - `compose.yaml`: `postgres:19` only.
 

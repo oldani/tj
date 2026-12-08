@@ -99,6 +99,9 @@ func TestValidation(t *testing.T) {
 	if body.Message != "The title field must not be greater than 10 characters. (and 3 more errors)" {
 		t.Errorf("message = %q", body.Message)
 	}
+	res.AssertInvalid("title", "author.name", "items.1.qty").
+		AssertInvalidMessage("items.1.qty", "greater than or equal to 1").
+		AssertValid("items.0.qty", "password")
 }
 
 func TestBindDecodeErrors(t *testing.T) {
@@ -106,11 +109,9 @@ func TestBindDecodeErrors(t *testing.T) {
 	tt := tjtest.New(t)
 
 	tt.Client.Header.Set("Content-Type", "application/json")
-	res := tt.Client.Post("/api/posts", []byte(`{"title": 42}`)).AssertStatus(http.StatusUnprocessableEntity).Map()
-	errs := res["errors"].(map[string]any)
-	if got := errs["title"].([]any)[0]; got != "The title field must be a string." {
-		t.Errorf("title error = %v", got)
-	}
+	tt.Client.Post("/api/posts", []byte(`{"title": 42}`)).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("title", "The title field must be a string.")
 
 	tt.Client.Post("/api/posts", []byte(`{"title": `)).AssertStatus(http.StatusBadRequest)
 	tt.Client.Post("/api/posts", []byte(`not json`)).AssertStatus(http.StatusBadRequest)
@@ -119,11 +120,11 @@ func TestBindDecodeErrors(t *testing.T) {
 	tt.Client.Post("/api/posts", []byte(big)).AssertStatus(http.StatusRequestEntityTooLarge)
 
 	tt.Client.Header.Del("Content-Type")
-	ok := tt.Client.Post("/api/posts", map[string]any{"title": "Hi", "author": map[string]string{"name": "Ada"}}).
-		AssertStatus(http.StatusCreated).Map()
-	if ok["title"] != "Hi" {
-		t.Errorf("echo = %v", ok)
-	}
+	tt.Client.Post("/api/posts", map[string]any{"title": "Hi", "author": map[string]string{"name": "Ada"}}).
+		AssertStatus(http.StatusCreated).
+		AssertValid().
+		AssertJSONPath("title", "Hi").
+		AssertJSONPath("author.name", "Ada")
 }
 
 func TestBindRequiresJSON(t *testing.T) {

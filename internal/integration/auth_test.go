@@ -20,7 +20,8 @@ func TestCookieSession(t *testing.T) {
 
 	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
 	tt.Client.Post("/api/login", map[string]string{"email": "ADA@example.com", "password": "wrong"}).
-		AssertStatus(http.StatusUnprocessableEntity)
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("email", "do not match our records")
 	res := tt.Client.Post("/api/login", map[string]string{"email": "ADA@example.com", "password": "correct horse"}).
 		AssertStatus(http.StatusNoContent)
 

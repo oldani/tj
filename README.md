@@ -208,9 +208,17 @@ func TestMe(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t) // fresh database cloned from a migrated template
 	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
-	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK)
+	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK).AssertJSONPath("email", "ada@example.com")
+	tt.Client.Post("/api/posts", map[string]any{"title": ""}).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("title", "is required"). // a message contains the text
+		AssertValid("body")                           // no errors for body
 }
 ```
+
+`AssertInvalid(fields...)` needs an `errors` body with every field;
+`AssertValid()` with no fields means no validation errors at all.
+`AssertJSONPath` reads a dot path (`items.0.id`) and compares by JSON value.
 
 ## Developing tj
 

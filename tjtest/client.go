@@ -8,6 +8,10 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"reflect"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -141,6 +145,102 @@ func (r *Response) Map() map[string]any {
 	var m map[string]any
 	r.JSON(&m)
 	return m
+}
+
+func (r *Response) errors() map[string][]string {
+	r.t.Helper()
+	var body struct {
+		Errors map[string][]string `json:"errors"`
+	}
+	if err := json.Unmarshal(r.Body, &body); err != nil {
+		r.t.Fatalf("%s %s: decode errors: %v\n%s", r.Request.Method, r.Request.URL.Path, err, r.Body)
+	}
+	return body.Errors
+}
+
+func (r *Response) AssertInvalid(fields ...string) *Response {
+	r.t.Helper()
+	errs := r.errors()
+	if errs == nil {
+		r.t.Fatalf("%s %s: status %d with no validation errors\n%s", r.Request.Method, r.Request.URL.Path, r.StatusCode, r.Body)
+	}
+	for _, f := range fields {
+		if len(errs[f]) == 0 {
+			r.t.Errorf("%s %s: no errors for %q; errors: %v", r.Request.Method, r.Request.URL.Path, f, errs)
+		}
+	}
+	if r.t.Failed() {
+		r.t.FailNow()
+	}
+	return r
+}
+
+func (r *Response) AssertInvalidMessage(field, substr string) *Response {
+	r.t.Helper()
+	msgs := r.AssertInvalid(field).errors()[field]
+	if !slices.ContainsFunc(msgs, func(m string) bool { return strings.Contains(m, substr) }) {
+		r.t.Fatalf("%s %s: no %q error contains %q; got %q", r.Request.Method, r.Request.URL.Path, field, substr, msgs)
+	}
+	return r
+}
+
+func (r *Response) AssertValid(fields ...string) *Response {
+	r.t.Helper()
+	if len(fields) == 0 {
+		var body struct {
+			Errors map[string][]string `json:"errors"`
+		}
+		_ = json.Unmarshal(r.Body, &body)
+		if r.StatusCode == http.StatusUnprocessableEntity || body.Errors != nil {
+			r.t.Fatalf("%s %s: status %d, want no validation errors\n%s", r.Request.Method, r.Request.URL.Path, r.StatusCode, r.Body)
+		}
+		return r
+	}
+	errs := r.errors()
+	for _, f := range fields {
+		if len(errs[f]) > 0 {
+			r.t.Errorf("%s %s: unexpected errors for %q: %q", r.Request.Method, r.Request.URL.Path, f, errs[f])
+		}
+	}
+	if r.t.Failed() {
+		r.t.FailNow()
+	}
+	return r
+}
+
+func (r *Response) AssertJSONPath(path string, want any) *Response {
+	r.t.Helper()
+	var got any
+	r.JSON(&got)
+	for seg := range strings.SplitSeq(path, ".") {
+		switch v := got.(type) {
+		case map[string]any:
+			var ok bool
+			if got, ok = v[seg]; !ok {
+				r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+			}
+		case []any:
+			i, err := strconv.Atoi(seg)
+			if err != nil || i < 0 || i >= len(v) {
+				r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+			}
+			got = v[i]
+		default:
+			r.t.Fatalf("%s %s: no %q in body\n%s", r.Request.Method, r.Request.URL.Path, path, r.Body)
+		}
+	}
+	data, err := json.Marshal(want)
+	if err != nil {
+		r.t.Fatalf("tjtest: encode %v: %v", want, err)
+	}
+	var norm any
+	if err := json.Unmarshal(data, &norm); err != nil {
+		r.t.Fatalf("tjtest: %v", err)
+	}
+	if !reflect.DeepEqual(got, norm) {
+		r.t.Fatalf("%s %s: %s = %v, want %v", r.Request.Method, r.Request.URL.Path, path, got, norm)
+	}
+	return r
 }
 
 type Multipart struct {
