@@ -99,7 +99,7 @@ storage/                local storage (gitignored)
 ## 8. Handlers — `github.com/oldani/tj/api` (dot-imported; whitelisted in `.golangci.yml`)
 - Signature: `func(c *gin.Context) Response`. Registered on `api.Router` (wraps `*gin.RouterGroup`; `Group`/`Use` pass through; `.Gin()` for raw handlers).
 - Responses: `OK(v)`, `Created(v)`, `NoContent()`, `Fail(Errors)`, `Abort(status, msg ...string)` (default msg = status text), `Error(err)`, `File(key)`, `Download(key, name)`. Returning `nil` = response already written (streaming, SSE).
-- Also exported: `Bind`, `Errors`, `Log(c)`.
+- Also exported: `Bind`, `Errors`, `Log(c)`, `ParamUUID(c, name)` (a malformed ID → 404, like a missing row, so the ID format isn't an error case).
 - Input: explicit `if res := Bind(c, &in); res != nil { return res }`. Decoded with json/v2, validated with Gin's validator.
 - Validation messages: Laravel-style English (`The title field is required.`) for common rules; apps can register custom rules + messages. Keys are JSON paths (`author.name`, `items.0.qty`).
 - Error bodies:

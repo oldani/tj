@@ -147,6 +147,10 @@ func TestErrorMapping(t *testing.T) {
 	if got := string(res.Body); got != `{"message":"Not Found"}` {
 		t.Errorf("404 body = %s", got)
 	}
+	res = tt.Client.Get("/api/users/not-a-uuid").AssertStatus(http.StatusNotFound)
+	if got := string(res.Body); got != `{"message":"Not Found"}` {
+		t.Errorf("bad id body = %s", got)
+	}
 	tt.Client.Post("/api/dupe", nil).AssertStatus(http.StatusConflict)
 
 	res = tt.Client.Get("/api/oops").AssertStatus(http.StatusInternalServerError)

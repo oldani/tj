@@ -48,3 +48,29 @@ func TestUnencodableJSONIs500(t *testing.T) {
 		t.Fatalf("got %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestParamUUID(t *testing.T) {
+	for _, tc := range []struct {
+		param string
+		ok    bool
+	}{
+		{"01937b4e-0000-7000-8000-000000000000", true},
+		{"nope", false},
+		{"", false},
+	} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodGet, "/", nil)
+		c.Params = gin.Params{{Key: "id", Value: tc.param}}
+		id, res := ParamUUID(c, "id")
+		if tc.ok != (res == nil) || tc.ok && id.String() != tc.param {
+			t.Errorf("%q: id=%v res=%v", tc.param, id, res)
+		}
+		if !tc.ok {
+			res.Render(c)
+			if w.Code != http.StatusNotFound {
+				t.Errorf("%q: status %d", tc.param, w.Code)
+			}
+		}
+	}
+}

@@ -169,7 +169,8 @@ func Create(c *gin.Context) Response {
 
 `Bind` requires `application/json` (or a form media type) and answers 415
 otherwise. For uploads, `FormFile(c, field)` returns the file or a 413/422
-response, then `storage.PutFile` stores it.
+response, then `storage.PutFile` stores it. `ParamUUID(c, "id")` parses a
+route parameter and answers 404 when it isn't a UUID.
 
 Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
 `Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote

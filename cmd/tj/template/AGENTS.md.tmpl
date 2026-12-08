@@ -39,7 +39,8 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   Bind input with `if res := Bind(c, &in); res != nil { return res }` and
   return `OK`, `Created`, `NoContent`, `Fail(Errors{…})`, `Abort(status)` or
   `Error(err)` (no rows → 404, unique violation → 409, anything else → logged 500).
-  Input structs are separate from models.
+  Input structs are separate from models. Read IDs from the path with
+  `id, res := ParamUUID(c, "id")` (404 when malformed).
 - **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
   the context, which carries the pool or the current transaction. Structs match
   columns by name (`CreatedAt` ↔ `created_at`) and carry only `json:"camelCase"`

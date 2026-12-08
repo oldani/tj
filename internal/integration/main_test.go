@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 
 	"github.com/oldani/tj"
 	. "github.com/oldani/tj/api"
@@ -122,9 +121,9 @@ func routes(ctx context.Context, root *Router) {
 		return OK(map[string]any{"items": none})
 	})
 	r.GET("/users/:id", func(c *gin.Context) Response {
-		id, err := uuid.Parse(c.Param("id"))
-		if err != nil {
-			return Abort(http.StatusBadRequest)
+		id, res := ParamUUID(c, "id")
+		if res != nil {
+			return res
 		}
 		email, err := pg.Get[string](c, `SELECT email FROM users WHERE id = $1`, id)
 		if err != nil {
