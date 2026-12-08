@@ -121,7 +121,7 @@ func TestDecodeFormCollectsEveryError(t *testing.T) {
 		"age":         {"The age field must be an integer."},
 		"ratio":       {"The ratio field must be a number."},
 		"subscribe":   {"The subscribe field must be true or false."},
-		"id":          {"The id field is invalid."},
+		"id":          {"The id field must be a valid UUID."},
 		"items.0.qty": {"The items.0.qty field must be an integer."},
 	}
 	if !reflect.DeepEqual(errs.errs, want) {

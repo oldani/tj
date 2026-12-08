@@ -102,7 +102,7 @@ func RegisterMessage(tag, message string) {
 	messagesMu.Unlock()
 }
 
-func messageFor(fe validator.FieldError, field string) string {
+func messageFor(fe validator.FieldError, field string, root reflect.Type) string {
 	messagesMu.RLock()
 	tpl, ok := messages[fe.Tag()+"."+kindOf(fe.Kind())]
 	if !ok {
@@ -114,9 +114,9 @@ func messageFor(fe validator.FieldError, field string) string {
 	}
 	param := fe.Param()
 	if strings.HasSuffix(fe.Tag(), "field") || strings.HasPrefix(fe.Tag(), "required_") {
-		param = humanizeParam(param)
+		param = paramLabels(root, field, param)
 	}
-	return strings.NewReplacer(":attribute", attribute(field), ":param", param).Replace(tpl)
+	return strings.NewReplacer(":attribute", label(root, field), ":param", param).Replace(tpl)
 }
 
 func kindOf(k reflect.Kind) string {
@@ -138,14 +138,6 @@ func attribute(field string) string {
 		return field
 	}
 	return humanize(field)
-}
-
-func humanizeParam(p string) string {
-	parts := strings.Fields(p)
-	for i, s := range parts {
-		parts[i] = humanize(s)
-	}
-	return strings.Join(parts, ", ")
 }
 
 func humanize(s string) string {

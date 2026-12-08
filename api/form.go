@@ -79,8 +79,15 @@ func formTree(values url.Values, files map[string][]*multipart.FileHeader) *form
 }
 
 type fieldErrors struct {
+	root  reflect.Type
 	errs  Errors
 	order []string
+}
+
+func newFieldErrors(in any) fieldErrors { return fieldErrors{root: reflect.TypeOf(in)} }
+
+func (f *fieldErrors) typeError(path string, t reflect.Type) {
+	f.add(path, typeMessage(label(f.root, path), t))
 }
 
 func (f *fieldErrors) add(path, msg string) {
@@ -137,7 +144,7 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 		if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
 			if s, ok := n.leaf(); ok && s != "" {
 				if err := u.UnmarshalText([]byte(s)); err != nil {
-					errs.add(path, typeMessage(path, v.Type()))
+					errs.typeError(path, v.Type())
 				}
 			}
 			return
@@ -179,7 +186,7 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 			return
 		}
 		if !setScalar(v, s) {
-			errs.add(path, typeMessage(path, v.Type()))
+			errs.typeError(path, v.Type())
 		}
 	}
 }
@@ -348,9 +355,9 @@ func jsonName(sf reflect.StructField) (name string, inline, ok bool) {
 	return name, false, true
 }
 
-func typeMessage(path string, t reflect.Type) string {
+func typeMessage(attr string, t reflect.Type) string {
 	if kind := typeName(t); kind != "" {
-		return "The " + attribute(path) + " field must be " + kind + "."
+		return "The " + attr + " field must be " + kind + "."
 	}
-	return "The " + attribute(path) + " field is invalid."
+	return "The " + attr + " field is invalid."
 }

@@ -17,14 +17,14 @@ func BindQuery(c *gin.Context, in any) Response {
 	start := reflect.New(v.Elem().Type()).Elem()
 	start.Set(v.Elem())
 
-	var errs fieldErrors
+	errs := newFieldErrors(in)
 	decodeForm(in, c.Request.URL.Query(), nil, &errs)
 	normalize(in)
 	if err := validate(in, &errs); err != nil {
 		return Error(err)
 	}
 
-	var kept fieldErrors
+	kept := newFieldErrors(in)
 	for _, path := range errs.order {
 		name, _, _ := strings.Cut(path, ".")
 		field, sf, ok := topField(v.Elem(), name)

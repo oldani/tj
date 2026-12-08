@@ -34,8 +34,8 @@ func TestPaths(t *testing.T) {
 	if got := attribute("passwordConfirmation"); got != "password confirmation" {
 		t.Errorf("attribute = %q", got)
 	}
-	if got := humanizeParam("FirstName LastName"); got != "first name, last name" {
-		t.Errorf("humanizeParam = %q", got)
+	if got := paramLabels(nil, "x", "FirstName LastName"); got != "first name, last name" {
+		t.Errorf("paramLabels = %q", got)
 	}
 }
 

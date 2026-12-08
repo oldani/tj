@@ -204,6 +204,11 @@ Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`
 `Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
 the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
 Add rules with `api.RegisterRule` and wording with `api.RegisterMessage`.
+A JSON body reports every field with the wrong type at once ("The id field
+must be a valid UUID."), and numbers sent as text (`"12"`) fill number fields.
+`label:"email address"` renames a field in its messages and in messages of
+fields that compare with it (`eqfield`, `required_with`, …); error keys stay
+JSON paths.
 
 ### Data — `tj/pg`
 

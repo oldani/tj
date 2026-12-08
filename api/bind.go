@@ -11,16 +11,18 @@ import (
 	"net/http"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
+	"github.com/google/uuid"
 
 	"github.com/oldani/tj/internal/core"
 )
 
 func Bind(c *gin.Context, in any) Response {
-	var errs fieldErrors
+	errs := newFieldErrors(in)
 	if res := decodeBody(c, in, &errs); res != nil {
 		return res
 	}
@@ -45,7 +47,7 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 		decodeForm(in, r.PostForm, nil, errs)
 	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
 		body := http.MaxBytesReader(c.Writer, r.Body, core.From(c).MaxBodySize)
-		if err := json.UnmarshalRead(body, in); err != nil {
+		if err := json.UnmarshalRead(body, in, json.WithUnmarshalers(collectTypeErrors(errs))); err != nil {
 			return decodeError(err, errs)
 		}
 	default:
@@ -77,7 +79,7 @@ func validate(in any, errs *fieldErrors) error {
 	for _, fe := range verrs {
 		field := fieldPath(fe.Namespace())
 		if !errs.hasPrefix(field) {
-			errs.add(field, messageFor(fe, field))
+			errs.add(field, messageFor(fe, field, errs.root))
 		}
 	}
 	return nil
@@ -124,15 +126,106 @@ func decodeError(err error, errs *fieldErrors) Response {
 		if field == "" {
 			return Abort(http.StatusBadRequest, "The request body must be a JSON object.")
 		}
-		msg := "The " + attribute(field) + " field is invalid."
 		if sem.GoType != nil {
-			msg = typeMessage(field, sem.GoType)
+			errs.typeError(field, sem.GoType)
+		} else {
+			errs.add(field, "The "+label(errs.root, field)+" field is invalid.")
 		}
-		errs.add(field, msg)
 		return JSON(http.StatusUnprocessableEntity, errs.errs.body(errs.order))
 	default:
 		return Abort(http.StatusBadRequest, "The request body is not valid JSON.")
 	}
+}
+
+var (
+	jsonUnmarshaler     = reflect.TypeFor[json.Unmarshaler]()
+	jsonUnmarshalerFrom = reflect.TypeFor[json.UnmarshalerFrom]()
+)
+
+func collectTypeErrors(errs *fieldErrors) *json.Unmarshalers {
+	return json.UnmarshalFromFunc(func(dec *jsontext.Decoder, v any) error {
+		if dec.StackDepth() == 0 {
+			return errors.ErrUnsupported
+		}
+		kind := dec.PeekKind()
+		if kind == 'n' {
+			return errors.ErrUnsupported
+		}
+		ptr := reflect.TypeOf(v)
+		t := ptr.Elem()
+		custom := ptr.Implements(jsonUnmarshaler) || ptr.Implements(jsonUnmarshalerFrom)
+		if tu, ok := v.(encoding.TextUnmarshaler); ok && (!custom || t == timeType) {
+			if kind != '"' {
+				return skipTypeError(dec, errs, t)
+			}
+			tok, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			if err := tu.UnmarshalText([]byte(tok.String())); err != nil {
+				errs.typeError(pointerPath(dec.StackPointer()), t)
+			}
+			return nil
+		}
+		if !custom && kind == '"' && isNumber(t) {
+			tok, err := dec.ReadToken()
+			if err != nil {
+				return err
+			}
+			if !setScalar(reflect.ValueOf(v).Elem(), strings.TrimSpace(tok.String())) {
+				errs.typeError(pointerPath(dec.StackPointer()), t)
+			}
+			return nil
+		}
+		if custom || jsonCompatible(kind, deref(t)) {
+			return errors.ErrUnsupported
+		}
+		return skipTypeError(dec, errs, t)
+	})
+}
+
+func isNumber(t reflect.Type) bool {
+	switch t.Kind() {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return true
+	}
+	return false
+}
+
+func skipTypeError(dec *jsontext.Decoder, errs *fieldErrors, t reflect.Type) error {
+	if err := dec.SkipValue(); err != nil {
+		return err
+	}
+	errs.typeError(pointerPath(dec.StackPointer()), t)
+	return nil
+}
+
+func jsonCompatible(kind jsontext.Kind, t reflect.Type) bool {
+	if reflect.PointerTo(t).Implements(textUnmarshaler) || reflect.PointerTo(t).Implements(jsonUnmarshaler) ||
+		reflect.PointerTo(t).Implements(jsonUnmarshalerFrom) {
+		return true
+	}
+	switch t.Kind() {
+	case reflect.Interface:
+		return true
+	case reflect.String:
+		return kind == '"'
+	case reflect.Bool:
+		return kind == 't' || kind == 'f'
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64,
+		reflect.Float32, reflect.Float64:
+		return kind == '0'
+	case reflect.Slice:
+		return kind == '[' || kind == '"' && t.Elem().Kind() == reflect.Uint8
+	case reflect.Array:
+		return kind == '['
+	case reflect.Map, reflect.Struct:
+		return kind == '{'
+	}
+	return true
 }
 
 func pointerPath(p jsontext.Pointer) string {
@@ -157,9 +250,20 @@ func fieldPath(ns string) string {
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()
 
+var (
+	uuidType = reflect.TypeFor[uuid.UUID]()
+	timeType = reflect.TypeFor[time.Time]()
+)
+
 func typeName(t reflect.Type) string {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
+	}
+	switch t {
+	case uuidType:
+		return "a valid UUID"
+	case timeType:
+		return "a valid RFC 3339 date and time"
 	}
 	if reflect.PointerTo(t).Implements(textUnmarshaler) {
 		return ""
