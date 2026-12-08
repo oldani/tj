@@ -94,7 +94,15 @@ func runHook(c *gin.Context, in any, errs *fieldErrors) error {
 	}
 	found := Errors{}
 	if err := v.Validate(c, found); err != nil {
-		return err
+		returned, ok := errors.AsType[Errors](err)
+		if !ok {
+			return err
+		}
+		for field, msgs := range returned {
+			for _, msg := range msgs {
+				found.Add(field, msg)
+			}
+		}
 	}
 	for _, field := range slices.Sorted(maps.Keys(found)) {
 		for _, msg := range found[field] {

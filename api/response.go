@@ -3,17 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json/v2"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
 
 	"github.com/gin-gonic/gin"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/oldani/tj/internal/core"
-	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/storage"
 )
 
@@ -49,35 +46,13 @@ func Fail(errs Errors) Response {
 	return JSON(http.StatusUnprocessableEntity, errs.body(nil))
 }
 
-func Error(err error) Response {
-	return ResponseFunc(func(c *gin.Context) {
-		var tooLarge *http.MaxBytesError
-		switch {
-		case errors.Is(err, pgx.ErrNoRows), errors.Is(err, storage.ErrNotFound):
-			Abort(http.StatusNotFound).Render(c)
-		case pg.IsUniqueViolation(err):
-			Abort(http.StatusConflict).Render(c)
-		case errors.Is(err, storage.ErrTooLarge), errors.As(err, &tooLarge):
-			Abort(http.StatusRequestEntityTooLarge).Render(c)
-		default:
-			if err == nil {
-				err = errors.New("api.Error called with a nil error")
-			}
-			if !errors.Is(err, context.Canceled) {
-				Log(c).ErrorContext(c, "server error", "err", err)
-			}
-			_ = c.Error(err)
-			writeJSON(c, http.StatusInternalServerError, message{"Server error."})
-		}
-	})
-}
-
 func File(key string) Response { return Download(key, "") }
 
 func Download(key, name string) Response {
+	at := location()
 	return ResponseFunc(func(c *gin.Context) {
 		if err := storage.Serve(c.Writer, c.Request, key, name); err != nil {
-			Error(err).Render(c)
+			errorAt(err, at).Render(c)
 		}
 	})
 }
@@ -93,7 +68,7 @@ func writeJSON(c *gin.Context, status int, v any) {
 	if err != nil {
 		Log(c).ErrorContext(c, "encode response", "err", err)
 		_ = c.Error(err)
-		status, data = http.StatusInternalServerError, []byte(`{"message":"Server error."}`)
+		status, data = http.StatusInternalServerError, []byte(`{"message":"`+serverError+`"}`)
 	}
 	c.Header("Content-Type", "application/json; charset=utf-8")
 	c.Status(status)

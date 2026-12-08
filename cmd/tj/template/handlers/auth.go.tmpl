@@ -2,9 +2,6 @@ package handlers
 
 import (
 	"errors"
-[[- if .APIOnly]]
-	"net/http"
-[[- end]]
 
 	"github.com/gin-gonic/gin"
 	. "github.com/oldani/tj/api"
@@ -50,9 +47,6 @@ func Refresh(c *gin.Context) Response {
 		return res
 	}
 	tokens, err := auth.Refresh(c, in.RefreshToken)
-	if errors.Is(err, auth.ErrInvalidToken) {
-		return Abort(http.StatusUnauthorized, "Invalid refresh token.")
-	}
 	if err != nil {
 		return Error(err)
 	}

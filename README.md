@@ -159,6 +159,41 @@ the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → 
 `ParamUUID(c, "id")` parses a route parameter and answers 404 when it isn't a
 UUID.
 
+#### Errors
+
+Handlers turn errors into responses with `Error(err)`; code below them returns a
+plain `error`. The status comes from the first error in the chain with a
+`StatusCode() int` method, so wrapping context with `fmt.Errorf("…: %w", err)`
+keeps it. Without one, `pgx.ErrNoRows`/`storage.ErrNotFound` are 404, unique
+violations 409, oversized bodies 413, and anything else 500.
+
+```go
+type DeclinedError struct{ Reason string }
+
+func (e *DeclinedError) Error() string   { return "The card was declined: " + e.Reason }
+func (e *DeclinedError) StatusCode() int { return http.StatusPaymentRequired }
+
+return api.Errorf(http.StatusConflict, "Ticket #%d is already resolved.", id)  // message shown as is
+return &api.HTTPError{Status: 503, Err: err}                                   // library error, own status
+return &api.HTTPError{Status: 429, Message: "Try again shortly.",
+	Header: http.Header{"Retry-After": {"60"}}}
+return api.Errors{"email": {"That email is already invited."}}               // 422 {message, errors}
+```
+
+- The body shows only the message of the error that chose the status, never
+  the context wrapped around it. 5xx bodies say "Server error." unless an
+  `HTTPError` has a `Message`. `StatusOf(err)` and `PublicMessage(err)` give
+  the status and message `Error` will use.
+- A 5xx is a failure and is logged at ERROR with `err`, `type` (beneath
+  `fmt.Errorf` context), `location` (the file:line that called `Error`),
+  `method` and `path`. A status you chose (`Abort`, `Errorf` without `%w`, an
+  `HTTPError` without `Err`) isn't logged, even a 503; give it a cause and it is.
+  4xx are never logged.
+- An error from a request the client canceled answers 499 and isn't logged.
+- Panics are recovered (`middleware.Recover`) and logged as failures with their
+  stack. The access log line is INFO, or WARN for 5xx, so each failure has one
+  ERROR line.
+
 #### Input
 
 `Bind` requires `application/json` (or a form media type) and answers 415
@@ -183,7 +218,8 @@ rules with `api.RegisterRule` and wording with `api.RegisterMessage`.
 For checks tags can't express (conditional rules, limits that depend on the
 user, lookups), give the input a `Validate` method. `Bind` and `BindQuery` call
 it only after the tag rules pass, so it never sees malformed input. Errors it
-adds give a 422 (400 from `BindQuery`); a returned error goes through `Error`:
+adds, or an `Errors` it returns, give a 422 (400 from `BindQuery`); any other
+returned error goes through `Error`:
 
 ```go
 func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
@@ -306,6 +342,17 @@ func TestMe(t *testing.T) {
 `AssertInvalid(fields...)` needs an `errors` body with every field;
 `AssertValid()` with no fields means no validation errors at all.
 `AssertJSONPath` reads a dot path (`items.0.id`) and compares by JSON value.
+
+Each `T` records the errors the app logged as failures (`Error` 5xx, panics, any
+ERROR log with an `err` attribute), from requests and from `tt.Ctx`:
+
+```go
+tt.Client.Post("/api/checkout", body).AssertStatus(http.StatusPaymentRequired)
+tt.AssertNothingReported()
+tt.AssertReported(search.ErrUnavailable)         // errors.Is
+tt.AssertNotReported(search.ErrUnavailable)
+tt.AssertReportedWhere(func(err *net.OpError) bool { return err.Op == "dial" }) // errors.AsType
+```
 
 ## Developing tj
 

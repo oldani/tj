@@ -167,13 +167,25 @@ func TestErrorMapping(t *testing.T) {
 		t.Errorf("bad id body = %s", got)
 	}
 	tt.Client.Post("/api/dupe", nil).AssertStatus(http.StatusConflict)
+	tt.Client.Get("/api/does-not-exist").AssertStatus(http.StatusNotFound)
+
+	res = tt.Client.Get("/api/busy").AssertStatus(http.StatusServiceUnavailable)
+	if got := string(res.Body); got != `{"message":"Back in a minute."}` || res.Header.Get("Retry-After") != "60" {
+		t.Errorf("503 = %s %v", got, res.Header)
+	}
+	tt.AssertNothingReported()
 
 	res = tt.Client.Get("/api/oops").AssertStatus(http.StatusInternalServerError)
 	if got := string(res.Body); got != `{"message":"Server error."}` {
 		t.Errorf("500 body = %s", got)
 	}
+	tt.AssertReported(errSecret)
+
 	tt.Client.Get("/api/boom").AssertStatus(http.StatusInternalServerError)
-	tt.Client.Get("/api/does-not-exist").AssertStatus(http.StatusNotFound)
+	tt.AssertReportedWhere(func(err error) bool { return err.Error() == "panic: boom" })
+	if n := len(tt.Reported()); n != 2 {
+		t.Errorf("reported %d errors, want 2: %v", n, tt.Reported())
+	}
 }
 
 func TestSPA(t *testing.T) {

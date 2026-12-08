@@ -18,7 +18,7 @@ func TestCookieSession(t *testing.T) {
 	tt := tjtest.New(t)
 	id := tt.CreateUser("ada@example.com", "correct horse")
 
-	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
+	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized).AssertJSONPath("message", "Unauthenticated.")
 	tt.Client.Post("/api/login", map[string]string{"email": "ADA@example.com", "password": "wrong"}).
 		AssertStatus(http.StatusUnprocessableEntity).
 		AssertInvalidMessage("email", "do not match our records")
@@ -102,7 +102,9 @@ func TestTokens(t *testing.T) {
 	tt.Client.Post("/api/refresh", map[string]string{"refreshToken": first.RefreshToken}).
 		AssertStatus(http.StatusUnauthorized)
 	tt.Client.Post("/api/refresh", map[string]string{"refreshToken": second.RefreshToken}).
-		AssertStatus(http.StatusUnauthorized)
+		AssertStatus(http.StatusUnauthorized).
+		AssertJSONPath("message", "Invalid refresh token.")
+	tt.AssertNothingReported()
 }
 
 func TestAccessTokenExpires(t *testing.T) {

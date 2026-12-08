@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -126,6 +127,8 @@ type T struct {
 	URL string
 
 	Client *Client
+
+	reports *reports
 }
 
 func New(t *testing.T, configure ...func(*tj.Settings)) *T {
@@ -159,6 +162,9 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	if err != nil {
 		t.Fatalf("tjtest: boot: %v", err)
 	}
+	rep := &reports{}
+	inst.Logger = slog.New(recorder{inst.Logger.Handler(), rep})
+	inst.Ctx = inst.Attach(inst.Ctx)
 	h, err := inst.Handler()
 	if err != nil {
 		inst.Close()
@@ -171,7 +177,7 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	})
 
 	base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-	tt := &T{T: t, Ctx: inst.Ctx, App: inst, URL: base}
+	tt := &T{T: t, Ctx: inst.Ctx, App: inst, URL: base, reports: rep}
 	tt.Client = tt.NewClient()
 	return tt
 }

@@ -2,6 +2,7 @@ package api
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"reflect"
 	"strings"
@@ -24,6 +25,9 @@ func (b *booking) Validate(c *gin.Context, errs Errors) error {
 		return errors.New("db down")
 	case "gone":
 		return pgx.ErrNoRows
+	case "invited":
+		errs.Add("kind", "Pick another kind.")
+		return fmt.Errorf("checking invites: %w", Errors{"target": {"That target is already invited."}})
 	}
 	if b.Kind == "http" && b.Target[0] != 'h' {
 		errs.Add("target", "The target must be a URL for HTTP monitors.")
@@ -53,6 +57,13 @@ func TestValidateHook(t *testing.T) {
 	}
 	if body.Message != "Pick another kind. (and 2 more errors)" {
 		t.Errorf("message = %q", body.Message)
+	}
+
+	in = booking{}
+	code, body = bindJSON(t, `{"kind":"http","target":"invited"}`, &in)
+	want = map[string][]string{"kind": {"Pick another kind."}, "target": {"That target is already invited."}}
+	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, want) {
+		t.Fatalf("returned Errors: %d %v", code, body.Errors)
 	}
 
 	for target, status := range map[string]int{"boom": 500, "gone": 404, "https://ok": 200} {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -134,7 +135,10 @@ func routes(ctx context.Context, root *Router) {
 		return NoContent()
 	})
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
-	r.GET("/oops", func(*gin.Context) Response { return Error(errors.New("secret detail")) })
+	r.GET("/oops", func(*gin.Context) Response { return Error(fmt.Errorf("loading report: %w", errSecret)) })
+	r.GET("/busy", func(*gin.Context) Response {
+		return Error(&HTTPError{Status: http.StatusServiceUnavailable, Message: "Back in a minute.", Header: http.Header{"Retry-After": {"60"}}})
+	})
 	r.POST("/upload", upload)
 	big := r.Group("/big", Limit(Limits{Body: 3 << 20, Upload: 3 << 20, Files: 3}))
 	big.POST("/upload", upload)
@@ -188,9 +192,6 @@ func routes(ctx context.Context, root *Router) {
 			return res
 		}
 		tokens, err := auth.Refresh(c, in.RefreshToken)
-		if errors.Is(err, auth.ErrInvalidToken) {
-			return Abort(http.StatusUnauthorized)
-		}
 		if err != nil {
 			return Error(err)
 		}
@@ -207,6 +208,8 @@ func routes(ctx context.Context, root *Router) {
 	})
 	authed.POST("/me/touch", func(*gin.Context) Response { return NoContent() })
 }
+
+var errSecret = errors.New("secret detail")
 
 func ctx(t *tjtest.T) context.Context { return t.Ctx }
 

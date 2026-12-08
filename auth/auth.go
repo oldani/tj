@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
 
+	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/pg"
 )
@@ -28,7 +29,7 @@ var (
 
 	ErrPasswordTooLong = errors.New("auth: password longer than 72 bytes")
 
-	ErrInvalidToken = errors.New("auth: invalid token")
+	ErrInvalidToken error = &api.HTTPError{Status: http.StatusUnauthorized, Message: "Invalid refresh token."}
 )
 
 func Hash(password string) (string, error) {
@@ -164,9 +165,8 @@ func sessionUser(c *gin.Context, token string) (uuid.UUID, bool) {
 
 func Authenticate(c *gin.Context) {
 	if _, ok := Identify(c); !ok {
-		c.Header("Content-Type", "application/json; charset=utf-8")
-		c.AbortWithStatus(http.StatusUnauthorized)
-		_, _ = c.Writer.WriteString(`{"message":"Unauthenticated."}`)
+		api.Abort(http.StatusUnauthorized, "Unauthenticated.").Render(c)
+		c.Abort()
 		return
 	}
 	c.Next()

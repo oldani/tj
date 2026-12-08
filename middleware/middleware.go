@@ -27,7 +27,14 @@ func Recover(c *gin.Context) {
 		if err, ok := p.(error); ok && errors.Is(err, http.ErrAbortHandler) {
 			panic(p)
 		}
-		api.Log(c).ErrorContext(c, "panic", "panic", fmt.Sprint(p), "stack", string(debug.Stack()))
+		err, ok := p.(error)
+		if ok {
+			err = fmt.Errorf("panic: %w", err)
+		} else {
+			err = fmt.Errorf("panic: %v", p)
+		}
+		api.Log(c).ErrorContext(c, "panic", "err", err, "method", c.Request.Method, "path", c.Request.URL.Path,
+			"stack", string(debug.Stack()))
 		if !c.Writer.Written() {
 			api.Abort(http.StatusInternalServerError, "Server error.").Render(c)
 		}
@@ -38,9 +45,17 @@ func Recover(c *gin.Context) {
 
 func AccessLog(c *gin.Context) {
 	start := time.Now()
+	finished := false
+	defer func() { accessLog(c, start, finished) }()
 	c.Next()
+	finished = true
+}
 
+func accessLog(c *gin.Context, start time.Time, finished bool) {
 	status := c.Writer.Status()
+	if !finished {
+		status = http.StatusInternalServerError
+	}
 	attrs := []slog.Attr{
 		slog.String("method", c.Request.Method),
 		slog.String("path", c.Request.URL.Path),
@@ -52,7 +67,7 @@ func AccessLog(c *gin.Context) {
 	}
 	level := slog.LevelInfo
 	if status >= 500 {
-		level = slog.LevelError
+		level = slog.LevelWarn
 	}
 	core.Logger(c).LogAttrs(c, level, "request", attrs...)
 }
