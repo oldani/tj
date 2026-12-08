@@ -5,6 +5,10 @@ A Go API built with [tj](https://github.com/oldani/tj): Gin, pgx and Postgres.
 The Solid frontend lives in `web/`; read `web/AGENTS.md` before touching it.
 [[- end]]
 
+Read tj's README for the version in `go.mod` before writing Go code:
+`$(go list -m -f '{{.Dir}}' github.com/oldani/tj)/README.md`. It covers settings,
+services, middleware, handlers, input binding, uploads, data, auth, storage and tests.
+
 ## Commands
 
 ```sh
@@ -15,95 +19,17 @@ tj lint && tj fmt               # run both before finishing
 go test ./...                   # black-box tests in tests/ (needs Docker)
 ```
 
-The app binary never reads `.env`; `tj` loads it for `dev` and forwarded commands.
-
 ## Where code goes
 
 | Path | What |
 |---|---|
-| `main.go` | wiring only: settings, services, migrations, routes, commands |
-| `settings/` | every value read from the environment; `settings.Get(c)` |
-| `services/` | shared clients built once at boot; `services.From(c)` |
+| `main.go` | wiring only |
+| `settings/` | every value read from the environment |
+| `services/` | shared clients built once at boot |
 | `routes/routes.go` | middleware stack and every route (API under `/api`) |
-| `handlers/<feature>.go` | one file per feature |
+| `handlers/<feature>.go` | one file per feature; input structs separate from models |
 | `db/<table>.go` | model struct + query functions with inline SQL |
-| `db/migrations/*.sql` | goose SQL migrations |
 | `commands/` | CLI commands, registered in `main.go` |
 | `tests/` | black-box HTTP tests with `tjtest` |
 | `<integration>/` | one package per external API (`billing/`, `search/`, …) |
-| `<domain>/` | plain functions taking `ctx` (`orders.Place(ctx, …)`) |
-
-## Conventions
-
-- **Handlers** are `func(c *gin.Context) Response` with `tj/api` dot-imported.
-  Bind input with `if res := Bind(c, &in); res != nil { return res }` and
-  return `OK`, `Created`, `NoContent`, `Fail(Errors{…})`, `Abort(status)` or
-  `Error(err)` (no rows → 404, unique violation → 409, anything else → logged 500).
-  Input structs are separate from models. `Bind` trims strings (not
-  passwords) and turns blank `*string` into `nil`; add `transform:"lower"` to
-  fields such as emails that are stored normalized. Read filters with
-  `f := Filters{Page: 1}; if res := BindQuery(c, &f); res != nil { return res }`
-  (bad optional parameters are dropped; `required` ones give 400). Checks tags
-  can't express (conditional, per-user, database lookups) go in a
-  `func (in *X) Validate(c *gin.Context, errs Errors) error` method on the
-  input; it runs only after the tags pass. Uploads are `*Upload` fields
-  (`binding:"required,image,maxsize=2MB"`); store them with
-  `key, err := in.Avatar.Store(c, "avatars")`, never under the client's
-  file name. Bodies are capped at 1 MiB (32 MiB and 20 files for uploads);
-  raise it for a group with `api.Limit(api.Limits{Upload: 200 << 20})`.
-  PATCH inputs use `Optional[T]` fields: rules run only when the
-  field was sent (`in.Name.Get()`). Read IDs from the path with
-  `id, res := ParamUUID(c, "id")` (404 when malformed).
-- **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
-  the context, which carries the pool or the current transaction. Structs match
-  columns by name (`CreatedAt` ↔ `created_at`) and carry only `json:"camelCase"`
-  tags. Nullable columns are pointers. Primary keys are `uuidv7()`.
-- **Middleware**: the root stack in `routes.Register` covers every route, signed
-  files and the SPA; `/health` bypasses it. Keep `Recover` first and `CORS`
-  before `CSRF`. `CSRF` covers every unsafe request; exempt routes that take
-  cross-site form posts (webhooks) by pattern:
-  `middleware.CSRF(s.CORSOrigins, "/hooks/")`.
-- **Auth**: `tj/auth`; protect routes with the `auth.Authenticate` group and read
-  the user with `auth.UserID(c)`.
-- **Contexts**: pass `c` (or `ctx`) everywhere; settings, the pool, storage and
-  services travel on it. Functions outside handlers take `ctx context.Context`
-  first, so they work from handlers, commands and tests alike.
-- **No comments in Go.** `tj lint` rejects them; only `//go:` and `//nolint:`
-  directives are allowed. Name things so the code reads on its own, and put the
-  reason for a non-obvious choice in a test or the commit message.
-
-## Services
-
-`services.Services` holds dependencies built once at boot and shared by every
-request and command: API clients, SDKs, `*http.Client`s, in-process state.
-Migrations don't build them.
-
-- **Configuration flows env → settings → services.** Read a new variable in
-  `settings.New` with `tj.EnvOr("STRIPE_KEY", "")` (and add it to
-  `.env.example`); `services.New` reads `settings.Get(ctx)`, never the
-  environment. Give secrets an empty fallback and fail when the client is
-  called without one, not at boot.
-- **One package per integration** (`billing.Client`, `geo.Geocoder`), wired in
-  `services.New`. Integration packages never import `services`; when one needs
-  another, pass it into its constructor in `services.New`. Imports flow
-  `handlers/commands → domain → services → integrations`.
-- **Concrete pointer types first**; an interface field only when there are two
-  implementations or tests need a fake.
-- **Not on `Services`**: stateless logic (write plain functions taking `ctx`) and
-  per-request values like the current user or locale (they stay on the context).
-- **Concurrency**: one instance serves every goroutine. Fields must be safe for
-  concurrent use; guard mutable state with `sync.Mutex` or atomics.
-- **Shutdown**: give `*Services` a `Close() error` method to flush or release
-  resources; it runs after requests drain and before the pool closes.
-- **Keep `New` cheap**: no network calls; it runs for every command and test.
-
-## Tests
-
-`tjtest.New(t)` gives each test a fresh database and its own app and services,
-so tests run with `t.Parallel()`. Use `tt.Client` (`LoginAs`, `WithToken`,
-`Get`/`Post`/…, then `AssertStatus`, `AssertInvalid(fields…)`,
-`AssertInvalidMessage(field, substr)`, `AssertValid(fields…)`,
-`AssertJSONPath("user.email", want)`, `JSON`), `tt.CreateUser` and `tt.Ctx` for direct
-queries. Replace a dependency before the first request:
-`services.From(tt.Ctx).Geocoder = fakeGeocoder{}`, or point a client at an
-`httptest.Server`.
+| `<domain>/` | plain functions taking `ctx` first (`orders.Place(ctx, …)`) |

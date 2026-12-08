@@ -3,15 +3,6 @@
 A personal, opinionated framework for Go APIs — Gin, pgx and Postgres — with an
 optional Solid frontend served by the same binary.
 
-One module, `github.com/oldani/tj`, holds a thin library and the `tj` CLI.
-Opinions are hard-coded, there are no plugins, and breaking changes are allowed.
-One tag (`v0.x.y`) versions both; `tj new` pins new apps to the CLI's own version.
-The design lives in [docs/DESIGN.md](docs/DESIGN.md).
-
-**Stack:** Go 1.27 · Gin · pgx v5 (no sqlc) · goose · Postgres 19 · Solid 2 (from
-`npm create solid`) + `@solidjs/router` 2 · Tailwind 4 · Vite 8 · TypeScript 7 · oxlint/oxfmt ·
-golangci-lint v2 (gofumpt, tagliatelle `json: camel`).
-
 ## Quick start
 
 ```sh
@@ -36,10 +27,6 @@ open http://localhost:5173
 | `tj <anything else>` | `go run . <anything else>` — `tj migrate up`, `tj users:set-password <email>`, your commands |
 
 `tj` loads `.env` for `dev` and forwarded commands. The app binary never reads `.env`.
-The binary name is the last segment of the module path. `web/dist/.gitkeep` is
-committed (and restored after builds) so a fresh clone compiles; without a
-frontend build the binary serves a "frontend not built" page. Vite builds into
-`web/dist/client`, which `Frontend` serves.
 
 ## The app
 
@@ -62,7 +49,7 @@ func main() {
 The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create`,
 `version` and the app's commands, whose actions get a context carrying the
 settings, pool, storage and services. Migrations run only with an explicit
-`migrate up`, and boot only settings and the pool: no storage, no services.
+`migrate up`.
 
 ### Settings
 
@@ -114,8 +101,7 @@ func From(c context.Context) *Services { return tj.ServicesOf[Services](c) }
 // in a handler: services.From(c).Billing.Charge(c, 2000)
 ```
 
-- `serve`, `dev`, app commands and every `tjtest.New` build services; `migrate`
-  doesn't. An error from `New` stops boot with `services: …`.
+- Keep `New` cheap (no network calls): it runs for every command and test.
 - If `*Services` has `Close() error`, it runs on shutdown, after requests drain
   and before the pool closes.
 - Imports go one way: handlers/commands → domain packages → `services` →
@@ -135,17 +121,17 @@ Middleware is yours: `routes.Register(ctx, r)` wires `tj/middleware` on the root
 router — recover → access log → trusted hosts → security headers → CORS → CSRF;
 add your own with `r.Use` or on a group. CSRF covers every route; exempt routes
 that take cross-site form posts (webhooks) by pattern, e.g.
-`middleware.CSRF(s.CORSOrigins, "/hooks/")`. `/health` bypasses app
-middleware. The CSRF check covers every unsafe request without a bearer
-token — including login and registration, which have no cookie yet: the body
-must be JSON or multipart and the request same-origin (or a CORS origin).
-Request bodies are capped before anything reads them: `MaxBodySize` (1 MiB), or `MaxUploadSize` (32 MiB, plus 1 MiB) for multipart, plus `MaxUploadFiles` (20), which `Bind` checks after parsing (the byte cap is what bounds parsing). Raise or lower them for a group with `api.Limit(api.Limits{Upload: 512 << 20})`; read bodies only in route or group middleware, since root middleware runs under the defaults. `/health` pings the database. The API lives under `/api`; everything else
-is the SPA (HTML navigations get `index.html`, `/assets/*` is immutable, `.br`/`.gz`
-siblings are served by `Accept-Encoding`); API-only apps answer unknown paths
-with a JSON 404. With `TLS_DOMAINS` set, Let's Encrypt certificates come from
-`autocert` with a Postgres cache: HTTPS on :443, ACME challenges and redirects
-on :80, both with the configured timeouts. SIGINT/SIGTERM drain requests
-(15s); a second Ctrl-C exits at once.
+`middleware.CSRF(s.CORSOrigins, "/hooks/")`. Every unsafe request without a
+bearer token, login and registration included, must send JSON or multipart from
+the same origin (or a CORS origin).
+
+Bodies are capped at `MaxBodySize` (1 MiB), or `MaxUploadSize` (32 MiB) and
+`MaxUploadFiles` (20) for multipart. Change them for a group with
+`api.Limit(api.Limits{Upload: 512 << 20})`; read bodies only in route or group
+middleware, since root middleware runs under the defaults.
+
+The API lives under `/api`; everything else is the SPA. `TLS_DOMAINS` turns on
+Let's Encrypt (HTTPS on :443, redirects on :80).
 
 ### Handlers — `tj/api` (dot-imported)
 
@@ -278,7 +264,6 @@ key, err := in.Avatar.Store(c, "avatars") // "avatars/<uuidv7>.png"
 - `Store(c, dir)` writes under a random UUIDv7 name with the sniffed
   extension, so `File`/`Download` serve the right Content-Type; `StoreAs(c, key)`
   picks the key. Both refuse files over `MaxUploadSize` (413).
-- Files over 8 MiB spill to temp files, removed after the request.
 
 ### Data — `tj/pg`
 
@@ -293,15 +278,13 @@ DB-backed, sliding 720h), tokens (`IssueTokens`, `Refresh` with rotation and reu
 detection, `Revoke`; HS256 access JWTs, 15m), middleware `Authenticate`, plus
 `Identify` and `UserID`. `SetPassword` changes a password and ends all of the
 user's sessions and refresh tokens in one transaction; access JWTs already
-issued stay valid until they expire. Refresh rotation, reuse detection and
-`Revoke` serialize on a per-chain lock. No routes and no user type: the scaffold's
-`handlers/auth.go` and `db/users.go` are yours.
+issued stay valid until they expire. tj has no auth routes or user type: the
+scaffold's `handlers/auth.go` and `db/users.go` are yours.
 
 ### Storage — `tj/storage`
 
 `Put`, `Get`, `Delete`, `Exists`, `URL`. Store uploads with `Upload.Store`.
-Local disk goes through `os.Root` with signed tj URLs; S3-compatible buckets use
-presigned URLs.
+`URL` signs a tj URL for local disk and presigns for S3.
 
 ### Tests — `tj/tjtest`
 
@@ -336,5 +319,4 @@ TJ_REPLACE=$PWD go run ./cmd/tj new example.com/x # scaffold against this checko
 ```
 
 The project template lives in `cmd/tj/template` (`*.tmpl` files use `[[ ]]`
-delimiters). CI runs on GitHub Actions for this repository only; generated
-projects get no CI.
+delimiters).
