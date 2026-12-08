@@ -159,6 +159,7 @@ func bindRequest(t *testing.T, ctype string, body []byte, in any) *httptest.Resp
 	r := httptest.NewRequest(http.MethodPost, "/?firstName=query", bytes.NewReader(body))
 	r.Header.Set("Content-Type", ctype)
 	c.Request = r.WithContext(core.WithSettings(r.Context(), &core.Settings{MaxBodySize: 1 << 20}))
+	Limit(Limits{})(c)
 	if res := Bind(c, in); res != nil {
 		res.Render(c)
 	}
@@ -217,3 +218,29 @@ func TestBindFormTooLarge(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestDecodeFormNoncanonicalIndices(t *testing.T) {
+	var in struct {
+		Items []formItem `json:"items"`
+		Nums  []int      `json:"nums"`
+	}
+	var errs fieldErrors
+	decodeForm(&in, url.Values{
+		"items[01][sku]": {"B"},
+		"items[0][sku]":  {"A"},
+		"nums[+1]":       {"2"},
+		"nums[0]":        {"1"},
+		"nums[-1]":       {"9"},
+		"nums[x]":        {"9"},
+	}, nil, &errs)
+	if !errs.empty() || !reflect.DeepEqual(in.Items, []formItem{{SKU: "A"}, {SKU: "B"}}) || !reflect.DeepEqual(in.Nums, []int{1, 2}) {
+		t.Fatalf("%+v %v", in, errs.errs)
+	}
+	var q struct {
+		Tags []string `json:"tags"`
+	}
+	w := bindQuery(t, "tags[01]=a&tags[1]=b", &q)
+	if w.Code != 200 || !reflect.DeepEqual(q.Tags, []string{"a", "b"}) {
+		t.Fatalf("%d %v", w.Code, q.Tags)
+	}
+}

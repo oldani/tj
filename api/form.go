@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding"
 	"maps"
 	"mime/multipart"
@@ -223,15 +224,22 @@ func decodeSlice(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 	}
 	var items []*formNode
 	if len(n.children) > 0 {
-		keys := make([]int, 0, len(n.children))
-		for k := range n.children {
+		type indexed struct {
+			i    int
+			key  string
+			node *formNode
+		}
+		var pairs []indexed
+		for k, c := range n.children {
 			if i, err := strconv.Atoi(k); err == nil && i >= 0 {
-				keys = append(keys, i)
+				pairs = append(pairs, indexed{i, k, c})
 			}
 		}
-		slices.Sort(keys)
-		for _, k := range keys {
-			items = append(items, n.children[strconv.Itoa(k)])
+		slices.SortFunc(pairs, func(a, b indexed) int {
+			return cmp.Or(cmp.Compare(a.i, b.i), strings.Compare(a.key, b.key))
+		})
+		for _, p := range pairs {
+			items = append(items, p.node)
 		}
 	} else {
 		for _, s := range n.values {
