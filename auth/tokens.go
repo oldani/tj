@@ -85,8 +85,6 @@ func Revoke(ctx context.Context, refreshToken string) error {
 	return err
 }
 
-// Locks the family, not the token row: rotation and reuse of different tokens
-// in one chain must serialize, or a revocation can miss a fresh successor.
 func lockFamily(ctx context.Context, refreshToken string) (uuid.UUID, error) {
 	family, err := pg.Get[uuid.UUID](ctx, `SELECT family_id FROM sessions
 		WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))

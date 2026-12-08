@@ -47,7 +47,6 @@ func newS3(_ context.Context, s *core.Settings) (*bucket, error) {
 }
 
 func (b *bucket) Put(ctx context.Context, key string, r io.Reader) error {
-	// The SDK can only sign seekable bodies.
 	if _, ok := r.(io.ReadSeeker); !ok {
 		f, err := os.CreateTemp("", "tj-upload-*")
 		if err != nil {

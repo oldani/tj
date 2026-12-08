@@ -134,7 +134,7 @@ func (p *proc) start(mu *sync.Mutex) error {
 	if err := p.cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", p.name, err)
 	}
-	p.pgid = p.cmd.Process.Pid // With Setpgid the group ID is the leader's PID.
+	p.pgid = p.cmd.Process.Pid
 	prefix := fmt.Sprintf("%s%-4s│\033[0m ", p.color, p.name)
 	for _, r := range []io.Reader{stdout, stderr} {
 		p.done.Go(func() {

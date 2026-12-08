@@ -14,15 +14,12 @@ import (
 func Register(ctx context.Context, r *api.Router) {
 	s := settings.Get(ctx)
 
-	// Root middleware covers every route, signed files and the SPA; /health bypasses it.
 	r.Use(
-		middleware.Recover, // first, so it catches panics in everything below
+		middleware.Recover,
 		middleware.AccessLog,
 		middleware.TrustedHosts(s.HostAllowlist()),
 		middleware.SecurityHeaders(s.CSP, s.TLS()),
-		middleware.CORS(s.CORSOrigins), // before CSRF, so preflights are answered
-		// Covers every unsafe request. Exempt routes that take cross-site form
-		// posts (webhooks) by pattern: middleware.CSRF(s.CORSOrigins, "/hooks/").
+		middleware.CORS(s.CORSOrigins),
 		middleware.CSRF(s.CORSOrigins),
 	)
 

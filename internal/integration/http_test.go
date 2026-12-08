@@ -47,7 +47,6 @@ func TestCSRFExempt(t *testing.T) {
 		t.Fatalf("event = %v", got)
 	}
 	c.Post("/api/posts", []byte("title=x")).AssertStatus(http.StatusUnsupportedMediaType)
-	// Routes outside /api are covered too unless exempt.
 	c.Post("/form", []byte("event=paid")).AssertStatus(http.StatusUnsupportedMediaType)
 }
 

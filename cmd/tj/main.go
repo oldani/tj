@@ -14,7 +14,7 @@ Usage:
   tj new <module> [--api-only]   Create a project in ./<name>
   tj dev                         Run Postgres, the Go server (live reload) and Vite
   tj build                       Build the frontend and bin/<name>
-  tj lint                        Run golangci-lint, oxlint and tsc --noEmit
+  tj lint                        Run golangci-lint, nocomments, oxlint and tsc --noEmit
   tj fmt                         Format Go (gofumpt) and TypeScript (oxfmt)
   tj version                     Print tj's version
   tj <command> [args]            Run an app command: go run . <command> [args]

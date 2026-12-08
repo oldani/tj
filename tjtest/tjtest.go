@@ -170,7 +170,6 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 		inst.Close()
 	})
 
-	// Cookie jars, like browsers, send Secure cookies over plain HTTP only to localhost.
 	base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
 	tt := &T{T: t, Ctx: inst.Ctx, App: inst, URL: base}
 	tt.Client = tt.NewClient()

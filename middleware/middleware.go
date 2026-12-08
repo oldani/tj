@@ -1,5 +1,3 @@
-// Package middleware holds tj's HTTP middleware. Apps wire it themselves in
-// routes.Register; the scaffolded order is the recommended one.
 package middleware
 
 import (
@@ -20,8 +18,6 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-// Recover turns a panic into a logged 500. Register it first so it covers
-// every other middleware.
 func Recover(c *gin.Context) {
 	defer func() {
 		p := recover()
@@ -40,8 +36,6 @@ func Recover(c *gin.Context) {
 	c.Next()
 }
 
-// AccessLog writes one line per request: method, path, status, duration and,
-// once auth has run, the user ID.
 func AccessLog(c *gin.Context) {
 	start := time.Now()
 	c.Next()
@@ -63,9 +57,6 @@ func AccessLog(c *gin.Context) {
 	core.Logger(c).LogAttrs(c, level, "request", attrs...)
 }
 
-// TrustedHosts answers 400 unless the Host header is in allowed. A leading dot
-// matches the domain and its subdomains. Nil allows any host; pass
-// Settings.HostAllowlist(), which accounts for the mode and TLS domains.
 func TrustedHosts(allowed []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if allowed == nil || hostAllowed(c.Request.Host, allowed) {
@@ -91,8 +82,6 @@ func hostAllowed(host string, allowed []string) bool {
 	return false
 }
 
-// SecurityHeaders sets nosniff, a strict referrer policy and frame denial, plus
-// csp when non-empty and HSTS when hsts is true (serve it only over TLS).
 func SecurityHeaders(csp string, hsts bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		h := c.Writer.Header()
@@ -109,8 +98,6 @@ func SecurityHeaders(csp string, hsts bool) gin.HandlerFunc {
 	}
 }
 
-// CORS allows credentialed requests from origins and answers their preflights.
-// With no origins it does nothing. Register it before CSRF.
 func CORS(origins []string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		origin := c.GetHeader("Origin")
@@ -139,18 +126,6 @@ func CORS(origins []string) gin.HandlerFunc {
 	}
 }
 
-// CSRF rejects unsafe requests that are cross-origin (other than from trusted)
-// or carry a body that is not JSON or multipart. It runs without a session
-// cookie too, to block login CSRF. Bearer requests are exempt: browsers can't
-// send that header cross-origin without a preflight.
-//
-// Register it on the root router so every route is covered by default, and
-// list routes that take form posts from other sites, such as webhooks, in
-// exempt. Each entry is a ServeMux pattern: "/hooks/" exempts the subtree,
-// "POST /hooks/stripe" a single route.
-//
-// It panics on an invalid origin or pattern; Boot already validates
-// CORS_ORIGINS.
 func CSRF(trusted []string, exempt ...string) gin.HandlerFunc {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range trusted {

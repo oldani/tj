@@ -31,7 +31,7 @@ open http://localhost:5173
 | `tj new <module> [--api-only]` | Scaffold `./<name>`, `git init`, `go mod tidy`, `npm install`, random `SECRET_KEY` in `.env` |
 | `tj dev` | `docker compose up -d --wait db` → `go tool air` (runs the app's `dev` command) → Vite; prefixed output; Ctrl-C stops all |
 | `tj build` | `npm run build` → `go build -trimpath -ldflags "-X …version=<git describe>" -o bin/<name>` |
-| `tj lint` | golangci-lint + oxlint + `tsc --noEmit` |
+| `tj lint` | golangci-lint + nocomments (no Go comments except `//go:` and `//nolint:`) + oxlint + `tsc --noEmit` |
 | `tj fmt` | `golangci-lint fmt` (gofumpt) + oxfmt |
 | `tj <anything else>` | `go run . <anything else>` — `tj migrate up`, `tj users:set-password <email>`, your commands |
 
@@ -215,7 +215,7 @@ func TestMe(t *testing.T) {
 ## Developing tj
 
 ```sh
-go tool golangci-lint run ./...                   # lint (same config as apps)
+go run ./cmd/tj lint                              # lint (same checks as apps)
 go tool golangci-lint fmt ./...                   # gofumpt + goimports
 go test -short ./...                              # unit tests
 go test ./internal/integration/                   # library against postgres:19 (Docker)

@@ -24,7 +24,6 @@ import (
 	"github.com/oldani/tj/storage"
 )
 
-// Set by `tj build` with -ldflags "-X github.com/oldani/tj.version=...".
 var version = "dev"
 
 type App struct {
@@ -84,8 +83,6 @@ func ServicesOf[T any](ctx context.Context) *T {
 	return s
 }
 
-// Routes registers fn to build the app's routes and middleware on the root
-// router. ctx carries the booted settings, pool and storage.
 func (a *App) Routes(fn func(ctx context.Context, r *api.Router)) *App {
 	a.routes = append(a.routes, fn)
 	return a
@@ -111,7 +108,6 @@ func (a *App) Name() string { return a.name }
 func (a *App) Run() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	// Restoring default signal handling makes a second Ctrl-C exit at once.
 	go func() { <-ctx.Done(); stop() }()
 	if err := a.Command().Run(ctx, os.Args); err != nil {
 		var envErr *EnvError

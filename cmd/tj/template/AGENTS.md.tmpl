@@ -44,11 +44,19 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   the context, which carries the pool or the current transaction. Structs match
   columns by name (`CreatedAt` ↔ `created_at`) and carry only `json:"camelCase"`
   tags. Nullable columns are pointers. Primary keys are `uuidv7()`.
+- **Middleware**: the root stack in `routes.Register` covers every route, signed
+  files and the SPA; `/health` bypasses it. Keep `Recover` first and `CORS`
+  before `CSRF`. `CSRF` covers every unsafe request; exempt routes that take
+  cross-site form posts (webhooks) by pattern:
+  `middleware.CSRF(s.CORSOrigins, "/hooks/")`.
 - **Auth**: `tj/auth`; protect routes with the `auth.Authenticate` group and read
   the user with `auth.UserID(c)`.
 - **Contexts**: pass `c` (or `ctx`) everywhere; settings, the pool, storage and
   services travel on it. Functions outside handlers take `ctx context.Context`
   first, so they work from handlers, commands and tests alike.
+- **No comments in Go.** `tj lint` rejects them; only `//go:` and `//nolint:`
+  directives are allowed. Name things so the code reads on its own, and put the
+  reason for a non-obvious choice in a test or the commit message.
 
 ## Services
 

@@ -13,8 +13,6 @@ import (
 
 func TestSuperviseStopsAllGroups(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	// Background jobs of a non-interactive shell ignore SIGINT, so this
-	// sleep survives the polite signal and must be killed with its group.
 	stubborn := &proc{name: "a", cmd: exec.Command("sh", "-c", "sleep 60 & echo $! > "+pidFile+"; wait")}
 	failing := &proc{name: "b", cmd: exec.Command("sh", "-c", "sleep 0.3; exit 3")}
 

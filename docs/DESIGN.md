@@ -6,12 +6,13 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 - Thin Go library + `tj` CLI in a single module: `github.com/oldani/tj`. Project templates are embedded in the CLI (`//go:embed`).
 - Personal: opinions are hard-coded, no plugin system, breaking changes allowed.
 - One tag (`v0.x.y`) versions both CLI and library; `tj new` pins the app's `go.mod` to the CLI's own version.
-- tj itself: golangci-lint as a `go tool` dep (same pinned version and config as apps); library tests with testcontainers; an e2e test runs `tj new` → `tj lint` → `go test` → `tj build`; GitHub Actions on the tj repo only; docs = README.
+- tj itself: golangci-lint as a `go tool` dep (same pinned version and config as apps), linted with `go run ./cmd/tj lint`; library tests with testcontainers; an e2e test runs `tj new` → `tj lint` → `go test` → `tj build`; GitHub Actions on the tj repo only; docs = README.
 
 ## 2. Stack & versions
 - Backend: Gin, goose, **pgx v5 (no sqlc)**, Postgres 19.
 - Frontend: scaffolded from `npm create solid@latest` (Solid 2, `with-tailwindcss`): Solid 2 + `@solidjs/router` 2 + `@solidjs/meta`, file routes (`filesystem-routing`), Tailwind 4 (`@tailwindcss/vite`), Vite 8 (`@solidjs/vite-plugin`, turnkey client mode), Vitest, TypeScript 7, oxlint (+ `eslint-plugin-solid` v2) + oxfmt, npm.
 - Go lint/format: golangci-lint v2 + gofumpt + tagliatelle (`json: camel`).
+- No comments in Go code (tj and apps): `tj lint` runs `internal/nocomments`, which allows only `//go:` and `//nolint:` directives and skips generated files. Reasons live in tests, this document, or commit messages.
 - Versions: Go 1.27, Node 26, `postgres:19`, exact npm pins. Each tj release bumps to the latest stable; no back-compat.
 - Use the newest features where they fit: `os.Root`, `encoding/json/v2`, `go tool`, `t.Context`, `testing/synctest`, `sync.WaitGroup.Go`, iterators, `uuidv7()`.
 - Per-project dev tools pinned as `go tool` deps: goose, air, golangci-lint.
@@ -20,9 +21,9 @@ tj is a personal, opinionated framework for Go APIs (Gin + pgx + Postgres) with 
 | Command | Behavior |
 |---|---|
 | `tj new <module> [--api-only]` | Scaffold, `git init`, `go mod tidy`, `npm install`, random `SECRET_KEY` written to `.env` |
-| `tj dev` | `docker compose up -d db` → `go tool air` (runs `serve`) → Vite; prefixed, colored output; Ctrl-C stops all; restores `web/dist/.gitkeep` |
+| `tj dev` | `docker compose up -d db` → `go tool air` (runs `serve`) → Vite; prefixed, colored output; Ctrl-C stops all; restores `web/dist/.gitkeep`. Each child runs in its own process group (the group ID is the leader's PID) and is signaled as a group, since background jobs of a non-interactive shell ignore SIGINT |
 | `tj build` | `npm run build` → `go build -trimpath -ldflags "-X …version=<git describe>" -o bin/<name>`; restores `web/dist/.gitkeep` |
-| `tj lint` | golangci-lint + oxlint + `tsc --noEmit` |
+| `tj lint` | golangci-lint + nocomments + oxlint + `tsc --noEmit` |
 | `tj fmt` | golangci-lint fmt (gofumpt) + oxfmt |
 | anything else | forwarded to `go run . <cmd>` (`tj migrate up`, `tj users:set-password`, custom commands) |
 
@@ -81,10 +82,10 @@ storage/                local storage (gitignored)
 - Middleware lives in `github.com/oldani/tj/middleware` and is wired by the app in `routes.Register`, not hidden in tj. `App.Routes(fn)` gets the root router and the boot context (`settings.Get(ctx)`); tests share the same function, so they run the same stack. App middleware is a plain `gin.HandlerFunc` on `r.Use` or a group.
 - Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)` → `CSRF(s.CORSOrigins, exempt...)`. CSRF covers every route; routes that take cross-site form posts (webhooks) are exempted by ServeMux pattern, e.g. `CSRF(s.CORSOrigins, "/hooks/")`.
 - tj still owns the plumbing: request context (settings, pool, disk, logger, services), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
-  - Trusted hosts: `ALLOWED_HOSTS` (localhost in dev), others → 400. `TRUSTED_PROXIES` controls client IP.
+  - Trusted hosts: `Settings.HostAllowlist()` = `ALLOWED_HOSTS` + `TLS_DOMAINS` (+ localhost in dev); nil (any host) in test mode or when `ALLOWED_HOSTS` contains `*`. A leading dot matches the domain and its subdomains. Others → 400. `TRUSTED_PROXIES` controls client IP.
   - Security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (overridable), HSTS only with TLS.
   - CORS: off unless `CORS_ORIGINS` is set; credentials only for listed origins.
-  - CSRF: cookie-authenticated POST/PUT/PATCH/DELETE must be `application/json` or `multipart/form-data` and `Origin` must match host. No tokens.
+  - CSRF: cookie-authenticated POST/PUT/PATCH/DELETE must be `application/json` or `multipart/form-data` and `Origin` must match host. No tokens. Runs without a session cookie too, to block login CSRF. Bearer requests are exempt (browsers can't send that header cross-origin without a preflight). Panics on an invalid origin or exempt pattern; Boot validates `CORS_ORIGINS`.
 - `/health`: DB ping (1s timeout) → 200 `{"status":"ok"}` / 503 `{"status":"unavailable"}`; not access-logged.
 - API under `/api`, no version prefix.
 - SPA serving:
@@ -116,10 +117,10 @@ storage/                local storage (gitignored)
 - Primary keys: UUIDv7 via `uuidv7()`.
 
 ## 10. Auth — `github.com/oldani/tj/auth` (no routes)
-- Passwords: `Hash(pw)`, `Check(hash, pw)` — **bcrypt** (cost 12; passwords over 72 bytes rejected).
+- Passwords: `Hash(pw)`, `Check(hash, pw)` — **bcrypt** (cost 12; passwords over 72 bytes rejected). `Attempt` compares against a dummy hash for unknown emails so it takes as long as for known ones.
 - `Attempt(c, email, pw) (uuid.UUID, error)` — reads only `id, password_hash`.
 - Cookie sessions: `Login(c, userID)`, `Logout(c)`. Cookie `session`: opaque, HttpOnly, Secure, SameSite=Lax, DB-backed, 720h sliding.
-- Tokens: `IssueTokens(c, userID)`, `Refresh(c, token)`, `Revoke(c, …)`. Access JWT (HS256, `Authorization: Bearer`, 15m default); opaque refresh token in `sessions`, rotated on use, reuse revokes the chain.
+- Tokens: `IssueTokens(c, userID)`, `Refresh(c, token)`, `Revoke(c, …)`. Access JWT (HS256, `Authorization: Bearer`, 15m default); opaque refresh token in `sessions`, rotated on use, reuse revokes the chain. Refresh locks the whole family, not the token row, so rotation and reuse of different tokens in one chain serialize and a revocation can't miss a fresh successor.
 - Middleware: `Authenticate` (401 without valid session/token). `Identify(c) (uuid.UUID, bool)` for rare mixed routes. `UserID(c)`.
 - No `tj.User`: apps load their own user (`db.FindUser(c, id)`).
 - Schema contract: `users(id uuid, email text unique, password_hash text)`, `sessions(…)`. Tables are app-owned (scaffolded migration) and freely alterable.
@@ -129,7 +130,8 @@ storage/                local storage (gitignored)
 ## 11. Storage — `github.com/oldani/tj/storage`
 - `Put(c, key, r)`, `Get(c, key)`, `Delete`, `Exists`, `URL(c, key, ttl)`, `PutFile(c, key, *multipart.FileHeader)` (enforces max size).
 - Drivers: local disk (`os.Root`, signed tj URLs) or S3-compatible (presigned URLs). Disk found through the context.
-- Keys only; no metadata table. Serving via `api.File` / `api.Download`.
+- Keys only; no metadata table. Serving via `api.File` / `api.Download`; served files get `Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox` so uploaded HTML or SVG can't run scripts on the app origin.
+- S3 `Put` spools non-seekable readers to a temp file: the SDK only signs seekable bodies.
 
 ## 12. Logging
 - slog: JSON in `serve`, colored text in `dev`. One access line per request: method, path, status, duration, user ID.
@@ -143,7 +145,7 @@ storage/                local storage (gitignored)
 - Dev: Vite on `:5173` proxies `/api` → Go `:8080`, preserving `Host`.
 
 ## 14. Testing & deploy
-- `tjtest` (library): `tests/main_test.go` `TestMain` starts `postgres:19` via testcontainers-go, migrates a template DB; `tjtest.New(t)` clones it (`CREATE DATABASE … TEMPLATE`) and returns an app + HTTP client with a login helper. Parallel-safe. No frontend tests.
+- `tjtest` (library): `tests/main_test.go` `TestMain` starts `postgres:19` via testcontainers-go, migrates a template DB; `tjtest.New(t)` clones it (`CREATE DATABASE … TEMPLATE`) and returns an app + HTTP client with a login helper. Parallel-safe. The client uses `localhost` instead of `127.0.0.1`, because cookie jars (like browsers) send Secure cookies over plain HTTP only to localhost. No frontend tests.
 - Dockerfile: `node:26` → `golang:1.27` → distroless static, non-root; entrypoint = binary (`serve` default). Deploy runs `migrate up` as a separate step.
 - `compose.yaml`: `postgres:19` only.
 

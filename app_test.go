@@ -138,7 +138,7 @@ func TestServicesOnCommandsNotMigrations(t *testing.T) {
 			return nil
 		},
 	})
-	_ = app.Command().Run(t.Context(), []string{"app", "migrate", "status"}) // the database is unreachable
+	_ = app.Command().Run(t.Context(), []string{"app", "migrate", "status"})
 	if builds != 0 {
 		t.Fatalf("migrate status built services %d times", builds)
 	}

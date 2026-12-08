@@ -64,9 +64,6 @@ func (s *Settings) TJ() *Settings { return s }
 
 func (s *Settings) TLS() bool { return len(s.TLSDomains) > 0 }
 
-// HostAllowlist is what middleware.TrustedHosts should accept: ALLOWED_HOSTS
-// plus TLS_DOMAINS, plus localhost in dev. Nil (any host) in test mode or when
-// ALLOWED_HOSTS contains "*".
 func (s *Settings) HostAllowlist() []string {
 	if s.Mode == ModeTest || slices.Contains(s.AllowedHosts, "*") {
 		return nil

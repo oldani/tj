@@ -46,7 +46,6 @@ func Check(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-// Compared against for unknown emails so Attempt takes as long as for known ones.
 var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("tj-dummy-password"), bcryptCost)
 
 func Attempt(ctx context.Context, email, password string) (uuid.UUID, error) {

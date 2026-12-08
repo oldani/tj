@@ -116,7 +116,6 @@ func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 		ctype = "application/octet-stream"
 	}
 	h.Set("Content-Type", ctype)
-	// Uploaded HTML or SVG must not run scripts on the app origin.
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 

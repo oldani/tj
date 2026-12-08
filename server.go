@@ -20,9 +20,6 @@ import (
 
 func init() { gin.SetMode(gin.ReleaseMode) }
 
-// Handler builds the HTTP handler. /health is registered before the app's
-// routes so it bypasses their middleware; signed files and the SPA fallback come
-// after, so root middleware covers them.
 func (i *Instance) Handler() (http.Handler, error) {
 	s := i.Settings
 	e := gin.New()

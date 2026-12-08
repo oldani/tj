@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/oldani/tj/internal/nocomments"
 )
 
 func cmdBuild() error {
@@ -50,10 +52,26 @@ func cmdLint() error {
 			failed = append(failed, path.Base(c[0]))
 		}
 	}
+	step("nocomments")
+	if !lintComments() {
+		failed = append(failed, "nocomments")
+	}
 	if len(failed) > 0 {
 		return fmt.Errorf("lint failed: %s", strings.Join(failed, ", "))
 	}
 	return nil
+}
+
+func lintComments() bool {
+	found, err := nocomments.Check(".")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return false
+	}
+	for _, v := range found {
+		fmt.Fprintln(os.Stderr, v)
+	}
+	return len(found) == 0
 }
 
 func cmdFmt() error {
