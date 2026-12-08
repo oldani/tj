@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"sync/atomic"
 	"testing"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 )
 
@@ -111,5 +113,49 @@ func TestOptionalMarshal(t *testing.T) {
 	data, _ = json.Marshal(out{})
 	if string(data) != `{}` {
 		t.Fatalf("%s", data)
+	}
+}
+
+var countedCalls atomic.Int32
+
+type optionalBase struct {
+	Nick Optional[string] `json:"nick" binding:"required"`
+}
+
+type countedInput struct {
+	optionalBase
+	Name  Optional[string] `json:"name"  binding:"counted"`
+	Items []struct {
+		Note Optional[string] `json:"note" binding:"counted"`
+	} `json:"items" binding:"dive"`
+}
+
+func TestOmittedOptionalSkipsRules(t *testing.T) {
+	if err := RegisterRule("counted", func(validator.FieldLevel) bool { countedCalls.Add(1); return true }, "x"); err != nil {
+		t.Fatal(err)
+	}
+	var in countedInput
+	if code, body := bindJSON(t, `{"items":[{}]}`, &in); code != http.StatusOK || countedCalls.Load() != 0 {
+		t.Fatalf("%d %v calls=%d", code, body.Errors, countedCalls.Load())
+	}
+	in = countedInput{}
+	code, body := bindJSON(t, `{"nick":"","name":"x","items":[{"note":"y"}]}`, &in)
+	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, map[string][]string{"nick": {"The nick field is required."}}) {
+		t.Fatalf("%d %v", code, body.Errors)
+	}
+	if countedCalls.Load() != 2 {
+		t.Fatalf("calls = %d, want 2", countedCalls.Load())
+	}
+}
+
+func TestAnonymousRootPaths(t *testing.T) {
+	var in struct {
+		Author struct {
+			Name string `json:"name" binding:"required"`
+		} `json:"author"`
+	}
+	if code, body := bindJSON(t, `{}`, &in); code != http.StatusUnprocessableEntity ||
+		!reflect.DeepEqual(body.Errors, map[string][]string{"author.name": {"The author.name field is required."}}) {
+		t.Fatalf("%d %v", code, body.Errors)
 	}
 }

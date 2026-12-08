@@ -105,15 +105,22 @@ func runHook(c *gin.Context, in any, errs *fieldErrors) error {
 }
 
 func validate(in any, errs *fieldErrors) error {
-	err := binding.Validator.ValidateStruct(in)
+	opts := collectOptionals(in)
+	var err error
+	if eng, ok := binding.Validator.Engine().(*validator.Validate); ok && isStructPointer(in) {
+		err = eng.StructFiltered(in, func(ns []byte) bool {
+			return opts.skips(structPath(errs.root, string(ns)))
+		})
+	} else {
+		err = binding.Validator.ValidateStruct(in)
+	}
 	var verrs validator.ValidationErrors
 	if err != nil && !errors.As(err, &verrs) {
 		return err
 	}
-	opts := collectOptionals(in)
 	for _, fe := range verrs {
-		field := fieldPath(fe.Namespace())
-		if !errs.hasPrefix(field) && !opts.skips(field) {
+		field := structPath(errs.root, fe.StructNamespace())
+		if !errs.hasPrefix(field) {
 			errs.add(field, messageFor(fe, field, errs.root))
 		}
 	}
@@ -123,6 +130,11 @@ func validate(in any, errs *fieldErrors) error {
 		}
 	}
 	return nil
+}
+
+func isStructPointer(in any) bool {
+	t := reflect.TypeOf(in)
+	return t != nil && t.Kind() == reflect.Pointer && t.Elem().Kind() == reflect.Struct
 }
 
 func readError(err error) Response {
@@ -277,14 +289,6 @@ func pointerPath(p jsontext.Pointer) string {
 		parts[i] = strings.NewReplacer("~1", "/", "~0", "~").Replace(t)
 	}
 	return strings.Join(parts, ".")
-}
-
-func fieldPath(ns string) string {
-	if i := strings.IndexByte(ns, '.'); i >= 0 {
-		ns = ns[i+1:]
-	}
-	ns = strings.ReplaceAll(ns, "[", ".")
-	return strings.ReplaceAll(ns, "]", "")
 }
 
 var textUnmarshaler = reflect.TypeFor[encoding.TextUnmarshaler]()

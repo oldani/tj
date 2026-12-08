@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -25,8 +26,35 @@ func TestFailMessage(t *testing.T) {
 }
 
 func TestPaths(t *testing.T) {
-	if got := fieldPath("createPost.items[1].qty"); got != "items.1.qty" {
-		t.Errorf("fieldPath = %q", got)
+	type item struct {
+		Qty int `json:"qty"`
+	}
+	type base struct {
+		Nick string `json:"nick"`
+	}
+	type post struct {
+		base
+		Items []item `json:"items"`
+		Meta  map[string]item
+	}
+	root := reflect.TypeFor[*post]()
+	for ns, want := range map[string]string{
+		"post.Items[1].Qty":  "items.1.qty",
+		"post.base.Nick":     "nick",
+		"post.Meta[a.b].Qty": "Meta.a.b.qty",
+		"post.Unknown.X":     "Unknown.X",
+	} {
+		if got := structPath(root, ns); got != want {
+			t.Errorf("structPath(%q) = %q, want %q", ns, got, want)
+		}
+	}
+	anon := reflect.TypeOf(&struct {
+		Author struct {
+			Name string `json:"name"`
+		} `json:"author"`
+	}{})
+	if got := structPath(anon, "Author.Name"); got != "author.name" {
+		t.Errorf("anonymous root path = %q", got)
 	}
 	if got := pointerPath("/author/na~1me"); got != "author.na/me" {
 		t.Errorf("pointerPath = %q", got)

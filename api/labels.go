@@ -98,3 +98,59 @@ func paramLabels(root reflect.Type, path, param string) string {
 	}
 	return strings.Join(parts, ", ")
 }
+
+func structPath(root reflect.Type, ns string) string {
+	t := deref(root)
+	if t != nil && t.Name() != "" {
+		ns = strings.TrimPrefix(ns, t.Name())
+		ns = strings.TrimPrefix(ns, ".")
+	}
+	var parts []string
+	for ns != "" {
+		var seg string
+		bracket := strings.HasPrefix(ns, "[")
+		if bracket {
+			end := strings.IndexByte(ns, ']')
+			if end < 0 {
+				end = len(ns) - 1
+			}
+			seg, ns = ns[1:end], ns[end+1:]
+		} else {
+			end := strings.IndexAny(ns, ".[")
+			if end < 0 {
+				end = len(ns)
+			}
+			seg, ns = ns[:end], ns[end:]
+		}
+		ns = strings.TrimPrefix(ns, ".")
+		if t != nil {
+			t = deref(optionalInner(deref(t)))
+		}
+		switch {
+		case bracket:
+			parts = append(parts, seg)
+			if t != nil && (t.Kind() == reflect.Slice || t.Kind() == reflect.Array || t.Kind() == reflect.Map) {
+				t = t.Elem()
+			} else {
+				t = nil
+			}
+		case t != nil && t.Kind() == reflect.Struct:
+			sf, ok := t.FieldByName(seg)
+			if !ok || len(sf.Index) != 1 {
+				parts, t = append(parts, seg), nil
+				continue
+			}
+			name, inline, ok := jsonName(sf)
+			if !inline {
+				if !ok {
+					name = seg
+				}
+				parts = append(parts, name)
+			}
+			t = sf.Type
+		default:
+			parts = append(parts, seg)
+		}
+	}
+	return strings.Join(parts, ".")
+}
