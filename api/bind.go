@@ -55,6 +55,7 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 }
 
 func check(in any, errs *fieldErrors) Response {
+	normalize(in)
 	if err := binding.Validator.ValidateStruct(in); err != nil {
 		var verrs validator.ValidationErrors
 		if !errors.As(err, &verrs) {

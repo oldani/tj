@@ -72,7 +72,7 @@ func Revoke(c *gin.Context) Response {
 [[- else]]
 type RegisterInput struct {
 	Name     string `json:"name"     binding:"required,max=255"`
-	Email    string `json:"email"    binding:"required,email,max=255"`
+	Email    string `json:"email"    binding:"required,email,max=255" transform:"lower"`
 	Password string `json:"password" binding:"required,min=8,max=72"`
 }
 
@@ -85,7 +85,7 @@ func Register(c *gin.Context) Response {
 	if err != nil {
 		return Error(err)
 	}
-	user, err := db.CreateUser(c, in.Name, auth.NormalizeEmail(in.Email), hash)
+	user, err := db.CreateUser(c, in.Name, in.Email, hash)
 	if pg.IsUniqueViolation(err) {
 		return Fail(Errors{"email": {"The email has already been taken."}})
 	}

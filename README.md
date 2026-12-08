@@ -171,7 +171,13 @@ func Create(c *gin.Context) Response {
 otherwise. Form and multipart bodies bind by the same `json` names as JSON
 (`author[name]`, `items[0][qty]`, `tags[]`), read only the body (never the
 query string), convert text to the field's type (`on` → `true`) and report
-every field that doesn't convert at once. For uploads, `FormFile(c, field)` returns the file or a 413/422
+every field that doesn't convert at once.
+
+Before validation, `Bind` trims every string except fields whose name contains
+`password`, and turns a blank `*string` into `nil`, so `required` rejects
+`"   "`. Tag a string field (or a slice or map of strings) with
+`transform:"lower"` or `transform:"upper"` to change its case, or
+`transform:"raw"` to keep its whitespace. For uploads, `FormFile(c, field)` returns the file or a 413/422
 response, then `storage.PutFile` stores it. `ParamUUID(c, "id")` parses a
 route parameter and answers 404 when it isn't a UUID.
 
