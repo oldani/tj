@@ -41,5 +41,8 @@ func Limit(l Limits) gin.HandlerFunc {
 			c.Request.Body = http.MaxBytesReader(c.Writer, body, limit)
 		}
 		c.Next()
+		if form := c.Request.MultipartForm; form != nil {
+			_ = form.RemoveAll()
+		}
 	}
 }

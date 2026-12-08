@@ -50,14 +50,12 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 		}
 		decodeForm(in, form.Value, form.File, errs)
 	case ctype == "application/x-www-form-urlencoded":
-		r.Body = http.MaxBytesReader(c.Writer, r.Body, core.LimitsOf(c).Body)
 		if err := r.ParseForm(); err != nil {
 			return readError(err)
 		}
 		decodeForm(in, r.PostForm, nil, errs)
 	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
-		body := http.MaxBytesReader(c.Writer, r.Body, core.LimitsOf(c).Body)
-		if err := json.UnmarshalRead(body, in, json.WithUnmarshalers(collectTypeErrors(errs))); err != nil {
+		if err := json.UnmarshalRead(r.Body, in, json.WithUnmarshalers(collectTypeErrors(errs))); err != nil {
 			return decodeError(err, errs)
 		}
 	default:

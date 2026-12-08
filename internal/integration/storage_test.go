@@ -5,6 +5,7 @@ import (
 	"io"
 	"mime/multipart"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -94,6 +95,24 @@ func TestUploadStoreNamesBySniffedType(t *testing.T) {
 	tt.Client.Post("/api/upload", tjtest.Form().Field("name", "random")).
 		AssertStatus(http.StatusUnprocessableEntity).
 		AssertInvalidMessage("file", "The file field is required.")
+}
+
+func TestMultipartTempFilesRemoved(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	tt := tjtest.New(t)
+	big := make([]byte, 9<<20)
+
+	tt.Client.Post("/api/upload", tjtest.Form().File("file", "ok.bin", big)).AssertStatus(http.StatusCreated)
+	tt.Client.Post("/api/upload", tjtest.Form().Field("name", "random").File("other", "rejected.bin", big)).
+		AssertStatus(http.StatusUnprocessableEntity)
+	tt.Client.Post("/api/big/upload", tjtest.Form().File("file", "a.bin", big)).
+		AssertStatus(http.StatusRequestEntityTooLarge)
+
+	left, _ := filepath.Glob(filepath.Join(tmp, "multipart-*"))
+	if len(left) > 0 {
+		t.Fatalf("temp files left behind: %v", left)
+	}
 }
 
 func TestRouteLimits(t *testing.T) {
