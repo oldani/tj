@@ -142,16 +142,25 @@ func CORS(origins []string) gin.HandlerFunc {
 // CSRF rejects unsafe requests that are cross-origin (other than from trusted)
 // or carry a body that is not JSON or multipart. It runs without a session
 // cookie too, to block login CSRF. Bearer requests are exempt: browsers can't
-// send that header cross-origin without a preflight. Leave it off routes that
-// take form posts from other sites, such as webhooks.
+// send that header cross-origin without a preflight.
 //
-// It panics on an invalid origin; Boot already validates CORS_ORIGINS.
-func CSRF(trusted []string) gin.HandlerFunc {
+// Register it on the root router so every route is covered by default, and
+// list routes that take form posts from other sites, such as webhooks, in
+// exempt. Each entry is a ServeMux pattern: "/hooks/" exempts the subtree,
+// "POST /hooks/stripe" a single route.
+//
+// It panics on an invalid origin or pattern; Boot already validates
+// CORS_ORIGINS.
+func CSRF(trusted []string, exempt ...string) gin.HandlerFunc {
 	cop := http.NewCrossOriginProtection()
 	for _, o := range trusted {
 		if err := cop.AddTrustedOrigin(o); err != nil {
 			panic(fmt.Sprintf("middleware.CSRF: %v", err))
 		}
+	}
+	bypass := http.NewServeMux()
+	for _, p := range exempt {
+		bypass.Handle(p, http.NotFoundHandler())
 	}
 	return func(c *gin.Context) {
 		r := c.Request
@@ -159,6 +168,12 @@ func CSRF(trusted []string) gin.HandlerFunc {
 		case http.MethodGet, http.MethodHead, http.MethodOptions:
 			c.Next()
 			return
+		}
+		if len(exempt) > 0 {
+			if _, pattern := bypass.Handler(r); pattern != "" {
+				c.Next()
+				return
+			}
 		}
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 			c.Next()

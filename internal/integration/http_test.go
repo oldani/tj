@@ -37,7 +37,7 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestRoutesOutsideCSRFGroup(t *testing.T) {
+func TestCSRFExempt(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
 	c := tt.NewClient()
@@ -47,6 +47,8 @@ func TestRoutesOutsideCSRFGroup(t *testing.T) {
 		t.Fatalf("event = %v", got)
 	}
 	c.Post("/api/posts", []byte("title=x")).AssertStatus(http.StatusUnsupportedMediaType)
+	// Routes outside /api are covered too unless exempt.
+	c.Post("/form", []byte("event=paid")).AssertStatus(http.StatusUnsupportedMediaType)
 }
 
 func TestSettingsOnContext(t *testing.T) {

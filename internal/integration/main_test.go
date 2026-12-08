@@ -82,11 +82,15 @@ func routes(ctx context.Context, root *Router) {
 		middleware.TrustedHosts(s.HostAllowlist()),
 		middleware.SecurityHeaders(s.CSP, s.TLS()),
 		middleware.CORS(s.CORSOrigins),
+		middleware.CSRF(s.CORSOrigins, "/hooks/"),
 	)
 	root.POST("/hooks/form", func(c *gin.Context) Response {
 		return OK(map[string]string{"event": c.PostForm("event")})
 	})
-	r := root.Group("/api", middleware.CSRF(s.CORSOrigins))
+	root.POST("/form", func(c *gin.Context) Response {
+		return OK(map[string]string{"event": c.PostForm("event")})
+	})
+	r := root.Group("/api")
 
 	r.GET("/greeting", func(c *gin.Context) Response {
 		return OK(map[string]string{"greeting": tj.SettingsOf[settings](c).Greeting})

@@ -66,7 +66,7 @@ storage/                local storage (gitignored)
 
 ## 7. HTTP
 - Middleware lives in `github.com/oldani/tj/middleware` and is wired by the app in `routes.Register`, not hidden in tj. `App.Routes(fn)` gets the root router and the boot context (`settings.Get(ctx)`); tests share the same function, so they run the same stack. App middleware is a plain `gin.HandlerFunc` on `r.Use` or a group.
-- Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)`; then the `/api` group adds `CSRF(s.CORSOrigins)`. Routes outside that group (webhooks) skip CSRF.
+- Scaffolded order: root `Recover` → `AccessLog` (no request ID) → `TrustedHosts(s.HostAllowlist())` → `SecurityHeaders(s.CSP, s.TLS())` → `CORS(s.CORSOrigins)` → `CSRF(s.CORSOrigins, exempt...)`. CSRF covers every route; routes that take cross-site form posts (webhooks) are exempted by ServeMux pattern, e.g. `CSRF(s.CORSOrigins, "/hooks/")`.
 - tj still owns the plumbing: request context (settings, pool, disk, logger), the multipart body cap, `/health` (registered before app middleware, so it bypasses it), signed-file route and SPA/404 fallback (registered after, so root middleware covers them). `CORS_ORIGINS` is validated at boot.
   - Trusted hosts: `ALLOWED_HOSTS` (localhost in dev), others → 400. `TRUSTED_PROXIES` controls client IP.
   - Security headers: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'self'; frame-ancestors 'none'` (overridable), HSTS only with TLS.

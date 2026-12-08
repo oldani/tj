@@ -87,9 +87,10 @@ subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS
 ### HTTP
 
 Middleware is yours: `routes.Register(ctx, r)` wires `tj/middleware` on the root
-router — recover → access log → trusted hosts → security headers → CORS — and adds
-CSRF on the `/api` group; add your own with `r.Use` or on a group, and put routes
-that take cross-site form posts (webhooks) outside `/api`. `/health` bypasses app
+router — recover → access log → trusted hosts → security headers → CORS → CSRF;
+add your own with `r.Use` or on a group. CSRF covers every route; exempt routes
+that take cross-site form posts (webhooks) by pattern, e.g.
+`middleware.CSRF(s.CORSOrigins, "/hooks/")`. `/health` bypasses app
 middleware. The CSRF check covers every unsafe request without a bearer
 token — including login and registration, which have no cookie yet: the body
 must be JSON or multipart and the request same-origin (or a CORS origin).
