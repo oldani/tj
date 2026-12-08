@@ -89,6 +89,7 @@ func (a *App) Routes(fn func(ctx context.Context, r *api.Router)) *App {
 }
 
 func (a *App) Commands(cmds ...*cli.Command) *App {
+	a.checkNames(cmds)
 	a.commands = append(a.commands, cmds...)
 	return a
 }
@@ -109,14 +110,9 @@ func (a *App) Run() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-ctx.Done(); stop() }()
-	if err := a.Command().Run(ctx, os.Args); err != nil {
-		var envErr *EnvError
-		if errors.As(err, &envErr) {
-			fmt.Fprintln(os.Stderr, envErr.Error())
-		} else {
-			fmt.Fprintln(os.Stderr, "error:", err)
-		}
-		os.Exit(1)
+	if code := exitCode(ctx, a.Command().Run(ctx, os.Args), os.Stderr); code != 0 {
+		stop()
+		os.Exit(code)
 	}
 }
 

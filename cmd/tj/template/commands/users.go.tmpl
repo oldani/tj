@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/oldani/tj"
 	"github.com/oldani/tj/auth"
 	"github.com/oldani/tj/pg"
 	"github.com/urfave/cli/v3"
@@ -24,10 +26,10 @@ func SetPassword() *cli.Command {
 		ArgsUsage: "<email>",
 		Action: func(ctx context.Context, cmd *cli.Command) error {
 			email := auth.NormalizeEmail(cmd.Args().First())
-			if email == "" {
-				return errors.New("usage: users:set-password <email>")
+			if email == "" || cmd.Args().Len() > 1 {
+				return tj.UsageError("expected one <email>")
 			}
-			password, err := readPassword()
+			password, err := readPassword(cmd.Root().Reader, cmd.Root().ErrWriter)
 			if err != nil {
 				return err
 			}
@@ -47,24 +49,23 @@ func SetPassword() *cli.Command {
 				return err
 			}
 			if created {
-				fmt.Println("created", email)
+				fmt.Fprintln(cmd.Root().ErrWriter, "created", email)
 			} else {
-				fmt.Println("updated", email)
+				fmt.Fprintln(cmd.Root().ErrWriter, "updated", email)
 			}
 			return nil
 		},
 	}
 }
 
-func readPassword() (string, error) {
-	fd := int(os.Stdin.Fd())
-	if term.IsTerminal(fd) {
-		fmt.Fprint(os.Stderr, "Password: ")
-		b, err := term.ReadPassword(fd)
-		fmt.Fprintln(os.Stderr)
+func readPassword(in io.Reader, prompt io.Writer) (string, error) {
+	if f, ok := in.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		fmt.Fprint(prompt, "Password: ")
+		b, err := term.ReadPassword(int(f.Fd()))
+		fmt.Fprintln(prompt)
 		return string(b), err
 	}
-	line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+	line, err := bufio.NewReader(in).ReadString('\n')
 	if err != nil && line == "" {
 		return "", fmt.Errorf("read password: %w", err)
 	}

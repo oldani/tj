@@ -92,7 +92,7 @@ var migrationName = regexp.MustCompile(`[^a-z0-9]+`)
 func createMigration(name string, out io.Writer) error {
 	slug := strings.Trim(migrationName.ReplaceAllString(strings.ToLower(name), "_"), "_")
 	if slug == "" {
-		return errors.New("usage: migrate create <name>")
+		return UsageError("a migration name is required")
 	}
 	if err := os.MkdirAll(MigrationsDir, 0o755); err != nil {
 		return err

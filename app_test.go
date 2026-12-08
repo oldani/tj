@@ -3,6 +3,8 @@ package tj
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -183,5 +185,109 @@ func TestServicesOfPanics(t *testing.T) {
 			}()
 			ServicesOf[testSettings](ctx)
 		}()
+	}
+}
+
+func runApp(t *testing.T, app *App, ctx context.Context, args ...string) (code int, stdout, stderr, logs string) {
+	t.Helper()
+	inst, err := app.Boot(t.Context(), ModeTest, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+	var out, errOut, log strings.Builder
+	inst.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+		if a.Key == slog.TimeKey || a.Key == slog.LevelKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
+	code = inst.RunCommand(ctx, args, strings.NewReader(""), &out, &errOut)
+	return code, out.String(), errOut.String(), log.String()
+}
+
+func TestCommandExitCodes(t *testing.T) {
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	app := newTestApp(t).Commands(
+		&cli.Command{Name: "ok", Action: func(context.Context, *cli.Command) error { return nil }},
+		&cli.Command{Name: "boom", Action: func(context.Context, *cli.Command) error { return errors.New("boom") }},
+		&cli.Command{Name: "panic", Action: func(context.Context, *cli.Command) error { panic("kaboom") }},
+		&cli.Command{Name: "check", Action: func(context.Context, *cli.Command) error { return cli.Exit("3 broken links", 3) }},
+		&cli.Command{Name: "quiet", Action: func(context.Context, *cli.Command) error { return cli.Exit("", 4) }},
+		&cli.Command{Name: "needs", Action: func(context.Context, *cli.Command) error { return UsageError("an email is required") }},
+		&cli.Command{Name: "wait", Action: func(ctx context.Context, _ *cli.Command) error { return fmt.Errorf("query: %w", ctx.Err()) }},
+		&cli.Command{Name: "flags", Flags: []cli.Flag{&cli.IntFlag{Name: "days", Required: true}}, Action: func(context.Context, *cli.Command) error { return nil }},
+	)
+	for _, tc := range []struct {
+		args   []string
+		ctx    context.Context
+		code   int
+		stderr string
+		log    string
+	}{
+		{args: []string{"ok"}, code: 0},
+		{args: []string{"boom"}, code: 1, log: "msg=\"command failed\" command=\"tj.test boom\" err=boom\n"},
+		{args: []string{"panic"}, code: 1, log: "msg=\"command failed\" command=\"tj.test panic\" err=\"panic: kaboom\" stack="},
+		{args: []string{"check"}, code: 3, stderr: "3 broken links\n"},
+		{args: []string{"quiet"}, code: 4},
+		{args: []string{"needs"}, code: 2, stderr: "Incorrect usage: an email is required\nRun 'tj.test needs --help' for usage.\n"},
+		{args: []string{"wait"}, ctx: cancelled, code: 130},
+		{args: []string{"boom"}, ctx: cancelled, code: 1, log: "msg=\"command failed\" command=\"tj.test boom\" err=boom\n"},
+		{args: []string{"migrate", "status"}, code: 1, log: "msg=\"command failed\" command=\"tj.test migrate status\" err=\"no migrations registered"},
+		{args: []string{"flags", "--nope"}, code: 2, stderr: "Incorrect usage: flag provided but not defined: -nope\n"},
+		{args: []string{"flags"}, code: 2, stderr: "Incorrect usage: Required flag \"days\" not set\n"},
+		{args: []string{"migrate", "create"}, code: 2, stderr: "Incorrect usage: a migration name is required\nRun 'tj.test migrate create --help' for usage.\n"},
+		{args: []string{"tpyo"}, code: 2, stderr: "Incorrect usage: unknown command \"tpyo\"\nRun 'tj.test --help' for usage.\n"},
+	} {
+		ctx := tc.ctx
+		if ctx == nil {
+			ctx = t.Context()
+		}
+		code, _, stderr, log := runApp(t, app, ctx, tc.args...)
+		if code != tc.code || !strings.HasPrefix(stderr, tc.stderr) || (tc.stderr == "" && stderr != "") ||
+			!strings.HasPrefix(log, tc.log) || (tc.log == "" && log != "") {
+			t.Errorf("%v: exit %d, want %d; stderr %q, want %q; log %q, want %q", tc.args, code, tc.code, stderr, tc.stderr, log, tc.log)
+		}
+	}
+}
+
+func TestCommandStreams(t *testing.T) {
+	app := newTestApp(t).Commands(&cli.Command{Name: "both", Action: func(_ context.Context, cmd *cli.Command) error {
+		fmt.Fprintln(cmd.Root().Writer, "result")
+		fmt.Fprintln(cmd.Root().ErrWriter, "message")
+		return nil
+	}})
+	if code, out, errOut, _ := runApp(t, app, t.Context(), "both"); code != 0 || out != "result\n" || errOut != "message\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+}
+
+func TestCommandNamesAreUnique(t *testing.T) {
+	for name, cmds := range map[string][]*cli.Command{
+		"builtin":       {{Name: "migrate"}},
+		"help":          {{Name: "help"}},
+		"twice":         {{Name: "a:b"}, {Name: "a:b"}},
+		"alias":         {{Name: "a:b", Aliases: []string{"ab"}}, {Name: "ab"}},
+		"builtin alias": {{Name: "a:b", Aliases: []string{"serve"}}},
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			newTestApp(t).Commands(cmds...)
+		}()
+	}
+	newTestApp(t).Commands(&cli.Command{Name: "a:b"}).Commands(&cli.Command{Name: "a:c", Aliases: []string{"ac"}})
+}
+
+func TestCommandsGroupedByPrefix(t *testing.T) {
+	root := newTestApp(t).Commands(&cli.Command{Name: "posts:prune"}, &cli.Command{Name: "plain"}, &cli.Command{Name: "x:y", Category: "mine"}).Command()
+	for name, want := range map[string]string{"posts:prune": "posts", "plain": "", "x:y": "mine", "serve": ""} {
+		if got := root.Command(name).Category; got != want {
+			t.Errorf("%s: category %q, want %q", name, got, want)
+		}
 	}
 }

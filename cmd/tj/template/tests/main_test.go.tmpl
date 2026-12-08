@@ -6,6 +6,7 @@ import (
 	"github.com/oldani/tj"
 	"github.com/oldani/tj/tjtest"
 
+	"[[.Module]]/commands"
 	"[[.Module]]/db"
 	"[[.Module]]/routes"
 	"[[.Module]]/services"
@@ -15,5 +16,6 @@ import (
 func TestMain(m *testing.M) { tjtest.Main(m, app) }
 
 func app() *tj.App {
-	return tj.New(settings.New).Services(services.New).Migrations(db.Migrations).Routes(routes.Register)
+	return tj.New(settings.New).Services(services.New).Migrations(db.Migrations).Routes(routes.Register).
+		Commands(commands.SetPassword())
 }

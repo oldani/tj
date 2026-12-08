@@ -1,0 +1,29 @@
+package tests
+
+import (
+	"testing"
+
+	"github.com/oldani/tj/auth"
+	"github.com/oldani/tj/tjtest"
+)
+
+func TestSetPassword(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	tt.CommandWithInput("correct horse\n", "users:set-password", "Ada@Example.com").
+		AssertSuccessful().
+		AssertErrorOutputContains("created ada@example.com")
+	tt.CommandWithInput("battery staple\n", "users:set-password", "ada@example.com").
+		AssertSuccessful().
+		AssertErrorOutputContains("updated ada@example.com")
+	if _, err := auth.Attempt(tt.Ctx, "ada@example.com", "battery staple"); err != nil {
+		t.Fatalf("new password rejected: %v", err)
+	}
+
+	tt.CommandWithInput("short\n", "users:set-password", "ada@example.com").AssertFailed()
+	tt.Command("users:set-password").AssertExitCode(2)
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM users`); n != 1 {
+		t.Fatalf("%d users, want 1", n)
+	}
+}
