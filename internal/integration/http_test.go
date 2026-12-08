@@ -127,6 +127,21 @@ func TestBindDecodeErrors(t *testing.T) {
 		AssertJSONPath("author.name", "Ada")
 }
 
+func TestBindMultipartUsesJSONNames(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+
+	tt.Client.Post("/api/posts", tjtest.Form().Field("title", "Hi").Field("author[name]", "Ada").Field("items[0][qty]", "2")).
+		AssertStatus(http.StatusCreated).
+		AssertJSONPath("title", "Hi").
+		AssertJSONPath("author.name", "Ada").
+		AssertJSONPath("items.0.qty", 2)
+	tt.Client.Post("/api/posts", tjtest.Form().Field("title", "Hi").Field("items[0][qty]", "two")).
+		AssertStatus(http.StatusUnprocessableEntity).
+		AssertInvalidMessage("items.0.qty", "must be an integer").
+		AssertInvalid("author.name")
+}
+
 func TestBindRequiresJSON(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)

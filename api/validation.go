@@ -73,16 +73,14 @@ func init() {
 	}
 
 	v.RegisterTagNameFunc(func(f reflect.StructField) string {
-		for _, tag := range []string{"json", "form"} {
-			name, _, _ := strings.Cut(f.Tag.Get(tag), ",")
-			if name == "-" {
-				return ""
-			}
-			if name != "" {
-				return name
-			}
+		name, inline, ok := jsonName(f)
+		switch {
+		case !ok:
+			return ""
+		case inline:
+			return f.Name
 		}
-		return f.Name
+		return name
 	})
 }
 

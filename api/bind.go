@@ -20,30 +20,65 @@ import (
 )
 
 func Bind(c *gin.Context, in any) Response {
+	var errs fieldErrors
+	if res := decodeBody(c, in, &errs); res != nil {
+		return res
+	}
+	return check(in, &errs)
+}
+
+func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
+	r := c.Request
 	ctype, _, _ := mime.ParseMediaType(c.ContentType())
 	switch {
-	case ctype == "multipart/form-data" || ctype == "application/x-www-form-urlencoded":
-		b := binding.Form
-		if ctype == "multipart/form-data" {
-			b = binding.FormMultipart
+	case ctype == "multipart/form-data":
+		form, err := c.MultipartForm()
+		if err != nil {
+			return readError(err)
 		}
-		if err := c.ShouldBindWith(in, b); err != nil {
-			return bindError(err)
+		decodeForm(in, form.Value, form.File, errs)
+	case ctype == "application/x-www-form-urlencoded":
+		r.Body = http.MaxBytesReader(c.Writer, r.Body, core.From(c).MaxBodySize)
+		if err := r.ParseForm(); err != nil {
+			return readError(err)
 		}
-		return nil
+		decodeForm(in, r.PostForm, nil, errs)
 	case ctype == "application/json" || strings.HasSuffix(ctype, "+json"):
+		body := http.MaxBytesReader(c.Writer, r.Body, core.From(c).MaxBodySize)
+		if err := json.UnmarshalRead(body, in); err != nil {
+			return decodeError(err, errs)
+		}
 	default:
 		return Abort(http.StatusUnsupportedMediaType, "Content-Type must be application/json.")
 	}
+	return nil
+}
 
-	body := http.MaxBytesReader(c.Writer, c.Request.Body, core.From(c).MaxBodySize)
-	if err := json.UnmarshalRead(body, in); err != nil {
-		return decodeError(err)
-	}
+func check(in any, errs *fieldErrors) Response {
 	if err := binding.Validator.ValidateStruct(in); err != nil {
-		return bindError(err)
+		var verrs validator.ValidationErrors
+		if !errors.As(err, &verrs) {
+			return Error(err)
+		}
+		for _, fe := range verrs {
+			field := fieldPath(fe.Namespace())
+			if !errs.hasPrefix(field) {
+				errs.add(field, messageFor(fe, field))
+			}
+		}
+	}
+	if !errs.empty() {
+		return JSON(http.StatusUnprocessableEntity, errs.errs.body(errs.order))
 	}
 	return nil
+}
+
+func readError(err error) Response {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) || errors.Is(err, multipart.ErrMessageTooLarge) {
+		return Abort(http.StatusRequestEntityTooLarge)
+	}
+	return Abort(http.StatusBadRequest, "The request body could not be read.")
 }
 
 func FormFile(c *gin.Context, field string) (*multipart.FileHeader, Response) {
@@ -63,7 +98,7 @@ func FormFile(c *gin.Context, field string) (*multipart.FileHeader, Response) {
 	return fh, nil
 }
 
-func decodeError(err error) Response {
+func decodeError(err error, errs *fieldErrors) Response {
 	var tooLarge *http.MaxBytesError
 	var syn *jsontext.SyntacticError
 	var sem *json.SemanticError
@@ -81,35 +116,13 @@ func decodeError(err error) Response {
 		}
 		msg := "The " + attribute(field) + " field is invalid."
 		if sem.GoType != nil {
-			if kind := typeName(sem.GoType); kind != "" {
-				msg = "The " + attribute(field) + " field must be " + kind + "."
-			}
+			msg = typeMessage(field, sem.GoType)
 		}
-		return Fail(Errors{field: {msg}})
+		errs.add(field, msg)
+		return JSON(http.StatusUnprocessableEntity, errs.errs.body(errs.order))
 	default:
 		return Abort(http.StatusBadRequest, "The request body is not valid JSON.")
 	}
-}
-
-func bindError(err error) Response {
-	var verrs validator.ValidationErrors
-	if errors.As(err, &verrs) {
-		errs := Errors{}
-		var order []string
-		for _, fe := range verrs {
-			field := fieldPath(fe.Namespace())
-			if _, seen := errs[field]; !seen {
-				order = append(order, field)
-			}
-			errs.Add(field, messageFor(fe, field))
-		}
-		return JSON(http.StatusUnprocessableEntity, errs.body(order))
-	}
-	var tooLarge *http.MaxBytesError
-	if errors.As(err, &tooLarge) {
-		return Abort(http.StatusRequestEntityTooLarge)
-	}
-	return Abort(http.StatusBadRequest, "The request body could not be read.")
 }
 
 func pointerPath(p jsontext.Pointer) string {
