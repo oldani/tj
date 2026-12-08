@@ -159,3 +159,21 @@ func TestAnonymousRootPaths(t *testing.T) {
 		t.Fatalf("%d %v", code, body.Errors)
 	}
 }
+
+func TestOptionalPresenceClearsPreviousValue(t *testing.T) {
+	old := "old"
+	in := editProfile{Bio: Some(&old), Quantity: Some(5), Address: Some(optAddress{City: "Rome"})}
+	var errs fieldErrors
+	decodeForm(&in, url.Values{"bio": {""}, "quantity": {""}, "address[zip]": {"x"}}, nil, &errs)
+	if !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.null || in.Quantity.Value != 0 || in.Address.Value.City != "" {
+		t.Fatalf("form kept stale values: %+v", in)
+	}
+
+	in = editProfile{Bio: Some(&old), Quantity: Some(5), Tags: Some([]string{"a"})}
+	if err := json.Unmarshal([]byte(`{"bio":null,"quantity":null,"tags":["b"]}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Bio.Value != nil || in.Quantity.Value != 0 || !reflect.DeepEqual(in.Tags.Value, []string{"b"}) {
+		t.Fatalf("json kept stale values: %+v", in)
+	}
+}

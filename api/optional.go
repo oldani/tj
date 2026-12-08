@@ -27,22 +27,19 @@ func (o Optional[T]) MarshalJSONTo(enc *jsontext.Encoder) error {
 }
 
 func (o *Optional[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
-	o.Set = true
-	var zero T
-	o.Value = zero
-	if dec.PeekKind() == 'n' {
-		o.null = true
+	null := dec.PeekKind() == 'n'
+	o.present(null)
+	if null {
 		_, err := dec.ReadToken()
 		return err
 	}
-	o.null = false
 	return json.UnmarshalDecode(dec, &o.Value)
 }
-
 func (o Optional[T]) optionalState() (set, null bool) { return o.Set, o.null }
 
 func (o *Optional[T]) present(null bool) reflect.Value {
-	o.Set, o.null = true, null
+	var zero T
+	o.Value, o.Set, o.null = zero, true, null
 	return reflect.ValueOf(&o.Value).Elem()
 }
 
