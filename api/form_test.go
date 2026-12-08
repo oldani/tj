@@ -244,3 +244,49 @@ func TestDecodeFormNoncanonicalIndices(t *testing.T) {
 		t.Fatalf("%d %v", w.Code, q.Tags)
 	}
 }
+
+type EmbeddedNote struct {
+	Note string `json:"note"`
+}
+
+type embeddingInput struct {
+	*EmbeddedNote
+	Name string `json:"name"`
+}
+
+type Recursive struct {
+	*Recursive
+	X int `json:"x"`
+}
+
+func TestEmbeddedPointerAllocatedOnlyForMatchingInput(t *testing.T) {
+	var in embeddingInput
+	if code, _ := bindJSON(t, `{"name":"x"}`, &in); code != http.StatusOK || in.EmbeddedNote != nil {
+		t.Fatalf("json: %d %+v", code, in.EmbeddedNote)
+	}
+	in = embeddingInput{}
+	w := bindRequest(t, "application/x-www-form-urlencoded", []byte("name=x"), &in)
+	if w.Code != http.StatusOK || in.EmbeddedNote != nil {
+		t.Fatalf("form: %d %+v", w.Code, in.EmbeddedNote)
+	}
+	in = embeddingInput{}
+	w = bindRequest(t, "application/x-www-form-urlencoded", []byte("name=x&note=hi"), &in)
+	if w.Code != http.StatusOK || in.EmbeddedNote == nil || in.Note != "hi" {
+		t.Fatalf("form with note: %d %+v", w.Code, in.EmbeddedNote)
+	}
+}
+
+func TestRecursiveEmbeddingTerminates(t *testing.T) {
+	var in Recursive
+	w := bindRequest(t, "application/x-www-form-urlencoded", []byte("x=1"), &in)
+	if w.Code != http.StatusOK || in.X != 1 || in.Recursive != nil {
+		t.Fatalf("%d %s %+v", w.Code, w.Body, in)
+	}
+	in = Recursive{}
+	if w := bindQuery(t, "x=2", &in); w.Code != http.StatusOK || in.X != 2 {
+		t.Fatalf("query: %d %+v", w.Code, in)
+	}
+	if _, ok := jsonField(reflect.TypeFor[Recursive](), "missing"); ok {
+		t.Fatal("found a missing field")
+	}
+}

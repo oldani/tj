@@ -176,15 +176,7 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 	}
 	switch v.Kind() {
 	case reflect.Struct:
-		eachField(v, func(name string, f reflect.Value) {
-			if name == "" {
-				decodeNode(n, f, path, errs)
-				return
-			}
-			if c, ok := n.children[name]; ok {
-				decodeNode(c, f, joinPath(path, name), errs)
-			}
-		})
+		decodeStruct(n, v, path, errs, nil)
 	case reflect.Slice:
 		decodeSlice(n, v, path, errs)
 	case reflect.Map:
@@ -213,6 +205,47 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 			errs.typeError(path, v.Type())
 		}
 	}
+}
+
+func decodeStruct(n *formNode, v reflect.Value, path string, errs *fieldErrors, inlined []reflect.Type) {
+	t := v.Type()
+	for i := range t.NumField() {
+		sf := t.Field(i)
+		name, inline, ok := jsonName(sf)
+		if !ok {
+			continue
+		}
+		f := v.Field(i)
+		if !inline {
+			if c, ok := n.children[name]; ok {
+				decodeNode(c, f, joinPath(path, name), errs)
+			}
+			continue
+		}
+		et := deref(sf.Type)
+		if et.Kind() != reflect.Struct || et == t || slices.Contains(inlined, et) {
+			continue
+		}
+		if f.Kind() == reflect.Pointer {
+			if f.IsNil() {
+				if !f.CanSet() || !nodeMatches(n, et) {
+					continue
+				}
+				f.Set(reflect.New(et))
+			}
+			f = f.Elem()
+		}
+		decodeStruct(n, f, path, errs, append(inlined, t))
+	}
+}
+
+func nodeMatches(n *formNode, t reflect.Type) bool {
+	for k := range n.children {
+		if _, ok := jsonField(t, k); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func decodeSlice(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
@@ -342,11 +375,8 @@ func eachField(v reflect.Value, fn func(name string, f reflect.Value)) {
 		f := v.Field(i)
 		if inline {
 			if f.Kind() == reflect.Pointer {
-				if f.IsNil() && !f.CanSet() {
-					continue
-				}
 				if f.IsNil() {
-					f.Set(reflect.New(f.Type().Elem()))
+					continue
 				}
 				f = f.Elem()
 			}

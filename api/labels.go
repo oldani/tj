@@ -2,6 +2,7 @@ package api
 
 import (
 	"reflect"
+	"slices"
 	"strings"
 )
 
@@ -13,6 +14,14 @@ func deref(t reflect.Type) reflect.Type {
 }
 
 func jsonField(t reflect.Type, name string) (reflect.StructField, bool) {
+	return jsonFieldIn(t, name, nil)
+}
+
+func jsonFieldIn(t reflect.Type, name string, seen []reflect.Type) (reflect.StructField, bool) {
+	if slices.Contains(seen, t) {
+		return reflect.StructField{}, false
+	}
+	seen = append(seen, t)
 	for i := range t.NumField() {
 		sf := t.Field(i)
 		n, inline, ok := jsonName(sf)
@@ -20,7 +29,7 @@ func jsonField(t reflect.Type, name string) (reflect.StructField, bool) {
 		case !ok:
 		case inline:
 			if it := deref(sf.Type); it.Kind() == reflect.Struct {
-				if got, ok := jsonField(it, name); ok {
+				if got, ok := jsonFieldIn(it, name, seen); ok {
 					return got, true
 				}
 			}
