@@ -150,6 +150,20 @@ func decodeNode(n *formNode, v reflect.Value, path string, errs *fieldErrors) {
 		return
 	}
 	if v.CanAddr() && v.CanInterface() {
+		if o, ok := v.Addr().Interface().(optionalTarget); ok {
+			if !n.hasData() {
+				return
+			}
+			leaf, _ := n.leaf()
+			blank := leaf == "" && len(n.files) == 0 && len(n.children) == 0
+			inner := optionalInner(v.Type())
+			if blank && inner.Kind() != reflect.String {
+				o.present(true)
+				return
+			}
+			decodeNode(n, o.present(false), path, errs)
+			return
+		}
 		if u, ok := v.Addr().Interface().(encoding.TextUnmarshaler); ok {
 			if s, ok := n.leaf(); ok && s != "" {
 				if err := u.UnmarshalText([]byte(s)); err != nil {

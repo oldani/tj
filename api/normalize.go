@@ -88,6 +88,10 @@ func normalizeValue(v reflect.Value, t transform) {
 		if v.CanAddr() && v.Addr().Type().Implements(textUnmarshaler) {
 			return
 		}
+		if isOptional(v.Type()) {
+			normalizeValue(v.FieldByName("Value"), t)
+			return
+		}
 		st := v.Type()
 		for i := range st.NumField() {
 			sf := st.Field(i)

@@ -49,7 +49,8 @@ The app binary never reads `.env`; `tj` loads it for `dev` and forwarded command
   input; it runs only after the tags pass. Uploads are `*Upload` fields
   (`binding:"required,image,maxsize=2MB"`); store them with
   `key, err := in.Avatar.Store(c, "avatars")`, never under the client's
-  file name. Read IDs from the path with
+  file name. PATCH inputs use `Optional[T]` fields: rules run only when the
+  field was sent (`in.Name.Get()`). Read IDs from the path with
   `id, res := ParamUUID(c, "id")` (404 when malformed).
 - **Data**: `pg.Get[T]`, `pg.Select[T]`, `pg.Rows[T]`, `pg.Exec` and `pg.Tx` take
   the context, which carries the pool or the current transaction. Structs match

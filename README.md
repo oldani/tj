@@ -211,6 +211,27 @@ func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
 }
 ```
 
+For PATCH bodies that send only what changed, declare fields as
+`Optional[T]`. A field the request leaves out has `Set == false` and skips all
+of its rules, `required` included; a field it sends is `Set` and checked as
+usual, so `required` means "not empty, if sent". `null` on a field whose `T`
+can't hold it (`Optional[int]`) fails as required; use `Optional[*T]` when
+`null` should clear the value:
+
+```go
+type EditProfile struct {
+	Name Optional[string]  `json:"name" binding:"required,max=255"`
+	Bio  Optional[*string] `json:"bio"  binding:"omitempty,max=1000"`
+}
+
+if name, ok := in.Name.Get(); ok {
+	// the request sent a name
+}
+```
+
+With `omitzero`, unset fields are left out when encoding; `Some(v)` builds a
+set value.
+
 `BindQuery(c, &in)` reads only the query string, with the same names, types
 and trimming. It is lenient for list and search pages: a parameter that
 doesn't convert or fails its rules is dropped and the field keeps the value

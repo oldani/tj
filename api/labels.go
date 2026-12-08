@@ -37,7 +37,7 @@ func walkPath(root reflect.Type, path string) (t reflect.Type, sf reflect.Struct
 		return t, sf, false
 	}
 	for seg := range strings.SplitSeq(path, ".") {
-		t = deref(t)
+		t = deref(optionalInner(deref(t)))
 		isField = false
 		switch {
 		case t == nil:
@@ -76,7 +76,9 @@ func paramLabels(root reflect.Type, path, param string) string {
 	var st reflect.Type
 	if root != nil {
 		st, _, _ = walkPath(root, parent)
-		st = deref(st)
+		if st != nil {
+			st = deref(optionalInner(deref(st)))
+		}
 	}
 	parts := strings.Fields(param)
 	for i, p := range parts {

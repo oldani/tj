@@ -95,17 +95,20 @@ func runHook(c *gin.Context, in any, errs *fieldErrors) error {
 
 func validate(in any, errs *fieldErrors) error {
 	err := binding.Validator.ValidateStruct(in)
-	if err == nil {
-		return nil
-	}
 	var verrs validator.ValidationErrors
-	if !errors.As(err, &verrs) {
+	if err != nil && !errors.As(err, &verrs) {
 		return err
 	}
+	opts := collectOptionals(in)
 	for _, fe := range verrs {
 		field := fieldPath(fe.Namespace())
-		if !errs.hasPrefix(field) {
+		if !errs.hasPrefix(field) && !opts.skips(field) {
 			errs.add(field, messageFor(fe, field, errs.root))
+		}
+	}
+	for _, field := range opts.nulls {
+		if !errs.hasPrefix(field) {
+			errs.add(field, "The "+label(errs.root, field)+" field is required.")
 		}
 	}
 	return nil
@@ -268,9 +271,7 @@ var (
 )
 
 func typeName(t reflect.Type) string {
-	for t.Kind() == reflect.Pointer {
-		t = t.Elem()
-	}
+	t = deref(optionalInner(deref(t)))
 	switch t {
 	case uuidType:
 		return "a valid UUID"
