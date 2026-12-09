@@ -1,4 +1,4 @@
-package api
+package tests
 
 import (
 	"encoding/json/v2"
@@ -9,7 +9,20 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
+
+	. "github.com/oldani/tj/api"
 )
+
+func bindQuery(t *testing.T, query string, in any) *httptest.ResponseRecorder {
+	t.Helper()
+	b := serveHandler(t, http.MethodPost, "/search", func(c *gin.Context) Response {
+		if res := BindQuery(c, in); res != nil {
+			return res
+		}
+		return OK(nil)
+	})
+	return b.do(t.Context(), http.MethodPost, "/search?"+query, "application/x-www-form-urlencoded", []byte("q=body"))
+}
 
 type productFilters struct {
 	Q        string   `json:"q"`
@@ -23,18 +36,6 @@ type oauthCallback struct {
 	Code  string `json:"code"  binding:"required"`
 	State string `json:"state" binding:"required,len=8"`
 	Next  string `json:"next"  binding:"omitempty,startswith=/"`
-}
-
-func bindQuery(t *testing.T, query string, in any) *httptest.ResponseRecorder {
-	t.Helper()
-	w := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(w)
-	c.Request = httptest.NewRequest(http.MethodPost, "/?"+query, strings.NewReader("q=body"))
-	c.Request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	if res := BindQuery(c, in); res != nil {
-		res.Render(c)
-	}
-	return w
 }
 
 func TestBindQuery(t *testing.T) {
@@ -78,13 +79,10 @@ func TestBindQueryRequiredIs400(t *testing.T) {
 	if w.Code != http.StatusBadRequest || !reflect.DeepEqual(body.Errors, want) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if cb.Next != "" {
-		t.Errorf("next = %q, want dropped", cb.Next)
-	}
 
 	cb = oauthCallback{}
-	w = bindQuery(t, "code=abc&state=12345678", &cb)
-	if w.Code != http.StatusOK || cb.Code != "abc" {
+	w = bindQuery(t, "code=abc&state=12345678&next=nope", &cb)
+	if w.Code != http.StatusOK || cb != (oauthCallback{Code: "abc", State: "12345678"}) {
 		t.Fatalf("%d %s %+v", w.Code, w.Body, cb)
 	}
 }
@@ -92,7 +90,7 @@ func TestBindQueryRequiredIs400(t *testing.T) {
 func TestBindQueryNeverWritesThroughDefaults(t *testing.T) {
 	price := 10.0
 	f := productFilters{Page: 1, MaxPrice: &price}
-	if w := bindQuery(t, "maxPrice=-1", &f); w.Code != http.StatusOK || f.MaxPrice != &price || price != 10 {
+	if w := bindQuery(t, "maxPrice=-1", &f); w.Code != http.StatusOK || *f.MaxPrice != 10 || price != 10 {
 		t.Fatalf("%d maxPrice=%v default=%v", w.Code, *f.MaxPrice, price)
 	}
 	f = productFilters{Page: 1, MaxPrice: &price}
@@ -106,8 +104,8 @@ func TestBindQueryNeverWritesThroughDefaults(t *testing.T) {
 	}
 	q, tags := " keep ", []string{" a "}
 	in.Q, in.Tags = &q, tags
-	if w := bindQuery(t, "", &in); w.Code != http.StatusOK || *in.Q != " keep " || tags[0] != " a " {
-		t.Fatalf("%d defaults normalized in place: %q %q", w.Code, *in.Q, tags)
+	if w := bindQuery(t, "", &in); w.Code != http.StatusOK || *in.Q != " keep " || q != " keep " || tags[0] != " a " {
+		t.Fatalf("%d defaults normalized: %q %q %q", w.Code, *in.Q, q, tags)
 	}
 }
 
@@ -117,23 +115,21 @@ type priceRange struct {
 }
 
 func TestBindQueryCrossFieldRulesSeeFinalValues(t *testing.T) {
-	r := priceRange{Min: 10, Max: 100}
-	if w := bindQuery(t, "max=5", &r); w.Code != http.StatusOK || r != (priceRange{Min: 10, Max: 100}) {
-		t.Fatalf("%d %+v", w.Code, r)
-	}
-	r = priceRange{Min: 10, Max: 100}
-	if w := bindQuery(t, "min=50&max=60", &r); w.Code != http.StatusOK || r != (priceRange{Min: 50, Max: 60}) {
-		t.Fatalf("%d %+v", w.Code, r)
-	}
-	r = priceRange{Min: 10, Max: 100}
-	if w := bindQuery(t, "min=500", &r); w.Code != http.StatusOK || r != (priceRange{Min: 10, Max: 100}) {
-		t.Fatalf("%d %+v", w.Code, r)
+	for query, want := range map[string]priceRange{
+		"max=5":         {Min: 10, Max: 100},
+		"min=50&max=60": {Min: 50, Max: 60},
+		"min=500":       {Min: 10, Max: 100},
+	} {
+		r := priceRange{Min: 10, Max: 100}
+		if w := bindQuery(t, query, &r); w.Code != http.StatusOK || r != want {
+			t.Errorf("%s: %d %+v, want %+v", query, w.Code, r, want)
+		}
 	}
 }
 
 func TestBindQueryRequiredFailureLeavesInputUntouched(t *testing.T) {
 	cb := oauthCallback{Next: "/home"}
-	if w := bindQuery(t, "next=/other", &cb); w.Code != http.StatusBadRequest || cb.Next != "/home" {
+	if w := bindQuery(t, "next=/other", &cb); w.Code != http.StatusBadRequest || cb != (oauthCallback{Next: "/home"}) {
 		t.Fatalf("%d %+v", w.Code, cb)
 	}
 }

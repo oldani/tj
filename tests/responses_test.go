@@ -1,20 +1,18 @@
-package api
+package tests
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/oldani/tj/internal/core"
+	. "github.com/oldani/tj/api"
 )
 
 type declinedError struct{ Reason string }
@@ -72,19 +70,25 @@ func TestHTTPErrorText(t *testing.T) {
 	if !errors.Is(Errorf(503, "search: %w", cause), cause) {
 		t.Error("Errorf lost its %w cause")
 	}
+	if errors.Is(Errorf(503, "search: %v", cause), cause) {
+		t.Error("Errorf wrapped a cause formatted with v")
+	}
 }
 
-func render(t *testing.T, ctx context.Context, res Response) (*httptest.ResponseRecorder, string) {
-	t.Helper()
-	var buf bytes.Buffer
-	w := httptest.NewRecorder()
-	c, engine := gin.CreateTestContext(w)
-	engine.ContextWithFallback = true
-	logger := slog.New(slog.NewTextHandler(&buf, nil))
-	c.Request = httptest.NewRequestWithContext(core.WithLogger(ctx, logger), http.MethodPost, "/orders", nil)
-	res.Render(c)
-	c.Writer.WriteHeaderNow()
-	return w, buf.String()
+func TestErrorsMessage(t *testing.T) {
+	for _, tc := range []struct {
+		errs Errors
+		want string
+	}{
+		{Errors{"b": {"B."}, "a": {"A."}}, "A. (and 1 more error)"},
+		{Errors{"a": {"A.", "A2."}, "b": {"B."}}, "A. (and 2 more errors)"},
+		{Errors{"a": {"A."}}, "A."},
+		{Errors{}, "The given data was invalid."},
+	} {
+		if got := tc.errs.Error(); got != tc.want {
+			t.Errorf("%v: message = %q, want %q", tc.errs, got, tc.want)
+		}
+	}
 }
 
 func TestErrorReportsOnlyFailures(t *testing.T) {
@@ -102,28 +106,33 @@ func TestErrorReportsOnlyFailures(t *testing.T) {
 		{pgx.ErrNoRows, false},
 		{&declinedError{"x"}, false},
 	} {
-		_, logs := render(t, context.Background(), Error(tc.err))
-		if got := strings.Contains(logs, "server error"); got != tc.report {
+		_, logs := respond(t, t.Context(), Error(tc.err))
+		if got := reported(logs); got != tc.report {
 			t.Errorf("%v: reported = %v, want %v\n%s", tc.err, got, tc.report, logs)
 		}
 	}
 }
 
+func reported(logs string) bool {
+	for line := range strings.SplitSeq(logs, "\n") {
+		if strings.Contains(line, "level=ERROR") && strings.Contains(line, " err=") {
+			return true
+		}
+	}
+	return false
+}
+
 func TestErrorLogsTypeAndLocation(t *testing.T) {
-	_, logs := render(t, context.Background(), Error(fmt.Errorf("loading post 7: %w", &HTTPError{Status: 503, Err: outageError{}})))
-	if !strings.Contains(logs, "type=api.outageError") {
-		t.Errorf("type missing:\n%s", logs)
-	}
-	if !strings.Contains(logs, "location=") || !strings.Contains(logs, "errors_test.go:") {
-		t.Errorf("location missing:\n%s", logs)
-	}
-	if !strings.Contains(logs, "method=POST path=/orders") {
-		t.Errorf("request missing:\n%s", logs)
+	_, logs := respond(t, t.Context(), Error(fmt.Errorf("loading post 7: %w", &HTTPError{Status: 503, Err: outageError{}})))
+	for _, want := range []string{"type=tests.outageError", "location=", "responses_test.go:", "method=POST path=/orders"} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("%s missing:\n%s", want, logs)
+		}
 	}
 }
 
 func TestErrorBodies(t *testing.T) {
-	w, _ := render(t, context.Background(), Error(&HTTPError{
+	w, _ := respond(t, t.Context(), Error(&HTTPError{
 		Status:  http.StatusTooManyRequests,
 		Message: "Try again shortly.",
 		Header:  http.Header{"retry-after": {"60"}},
@@ -132,27 +141,55 @@ func TestErrorBodies(t *testing.T) {
 		t.Errorf("429: %d %s %v", w.Code, w.Body, w.Header())
 	}
 
-	w, _ = render(t, context.Background(), Error(fmt.Errorf("inviting: %w", Errors{"email": {"Taken."}})))
+	w, _ = respond(t, t.Context(), Error(fmt.Errorf("inviting: %w", Errors{"email": {"Taken."}})))
 	if w.Code != 422 || w.Body.String() != `{"message":"Taken.","errors":{"email":["Taken."]}}` {
 		t.Errorf("422: %d %s", w.Code, w.Body)
 	}
 
-	w, _ = render(t, context.Background(), Error(fmt.Errorf("charging: %w", &declinedError{"insufficient funds"})))
+	w, _ = respond(t, t.Context(), Error(fmt.Errorf("charging: %w", &declinedError{"insufficient funds"})))
 	if w.Code != 402 || w.Body.String() != `{"message":"The card was declined: insufficient funds"}` {
 		t.Errorf("402: %d %s", w.Code, w.Body)
 	}
 }
 
 func TestCanceledRequestIsNotAFailure(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	w, logs := render(t, ctx, Error(fmt.Errorf("query: %w", context.Canceled)))
-	if w.Code != StatusClientClosedRequest || w.Body.Len() != 0 || logs != "" {
+	w, logs := respond(t, ctx, Error(fmt.Errorf("query: %w", context.Canceled)))
+	if w.Code != StatusClientClosedRequest || w.Body.Len() != 0 || reported(logs) {
 		t.Errorf("canceled: %d %q logs=%q", w.Code, w.Body, logs)
 	}
 
-	w, logs = render(t, context.Background(), Error(context.Canceled))
-	if w.Code != 500 || logs == "" {
+	w, logs = respond(t, t.Context(), Error(context.Canceled))
+	if w.Code != 500 || !reported(logs) {
 		t.Errorf("canceled without a canceled request: %d logs=%q", w.Code, logs)
+	}
+}
+
+func TestUnencodableJSONIs500(t *testing.T) {
+	w, logs := respond(t, t.Context(), OK(map[string]any{"ch": make(chan int)}))
+	if w.Code != http.StatusInternalServerError || w.Body.String() != `{"message":"Server error."}` {
+		t.Fatalf("got %d %q", w.Code, w.Body.String())
+	}
+	if !reported(logs) {
+		t.Errorf("not reported: %q", logs)
+	}
+}
+
+func TestParamUUID(t *testing.T) {
+	b := serveHandler(t, http.MethodGet, "/items/:id", func(c *gin.Context) Response {
+		id, res := ParamUUID(c, "id")
+		if res != nil {
+			return res
+		}
+		return OK(map[string]uuid.UUID{"id": id})
+	})
+	w := b.get("/items/01937b4e-0000-7000-8000-000000000000")
+	if w.Code != http.StatusOK || w.Body.String() != `{"id":"01937b4e-0000-7000-8000-000000000000"}` {
+		t.Errorf("valid id: %d %s", w.Code, w.Body)
+	}
+	w = b.get("/items/nope")
+	if w.Code != http.StatusNotFound || w.Body.String() != `{"message":"Not Found"}` {
+		t.Errorf("bad id: %d %s", w.Code, w.Body)
 	}
 }

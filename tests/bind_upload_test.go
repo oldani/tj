@@ -1,4 +1,4 @@
-package api
+package tests
 
 import (
 	"bytes"
@@ -8,7 +8,10 @@ import (
 	"mime/multipart"
 	"net/http"
 	"reflect"
+	"runtime"
 	"testing"
+
+	. "github.com/oldani/tj/api"
 )
 
 var pngBytes, _ = base64.StdEncoding.DecodeString(
@@ -39,6 +42,18 @@ func multipartBody(t *testing.T, fields map[string]string, files ...formPart) ([
 	return buf.Bytes(), mw.FormDataContentType()
 }
 
+func bindMultipart(t *testing.T, body []byte, ctype string, in any) (int, failBody) {
+	t.Helper()
+	w := bindRequest(t, ctype, body, in)
+	var fb failBody
+	if w.Code != http.StatusOK {
+		if err := json.Unmarshal(w.Body.Bytes(), &fb); err != nil {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+	}
+	return w.Code, fb
+}
+
 type avatarForm struct {
 	Name   string    `json:"name"`
 	Avatar *Upload   `json:"avatar" binding:"required,image,maxsize=1KB"`
@@ -54,9 +69,8 @@ func TestBindUploads(t *testing.T) {
 		formPart{"photos[]", "b.png", pngBytes},
 	)
 	var in avatarForm
-	w := bindRequest(t, ctype, body, &in)
-	if w.Code != http.StatusOK {
-		t.Fatalf("%d %s", w.Code, w.Body)
+	if code, fb := bindMultipart(t, body, ctype, &in); code != http.StatusOK {
+		t.Fatalf("%d %v", code, fb.Errors)
 	}
 	a := in.Avatar
 	if a.Name != "Taylor's photo.PNG" || a.Size != int64(len(pngBytes)) || a.ContentType() != "image/png" || a.Extension() != "png" {
@@ -85,7 +99,7 @@ func TestUploadRules(t *testing.T) {
 		formPart{"photos", "c.png", big},
 	)
 	var in avatarForm
-	_, fb := bindForm(t, body, ctype, &in)
+	_, fb := bindMultipart(t, body, ctype, &in)
 	want := map[string][]string{
 		"avatar": {"The avatar field must be an image."},
 		"resume": {"The resume field must be a file."},
@@ -97,7 +111,7 @@ func TestUploadRules(t *testing.T) {
 
 	body, ctype = multipartBody(t, nil, formPart{"avatar", "big.png", big}, formPart{"photos", "b.pdf", pdfBytes})
 	in = avatarForm{}
-	_, fb = bindForm(t, body, ctype, &in)
+	_, fb = bindMultipart(t, body, ctype, &in)
 	want = map[string][]string{
 		"avatar":   {"The avatar field must not be greater than 1KB."},
 		"photos.0": {"The photos.0 field must be a file of type: png, jpeg."},
@@ -108,8 +122,8 @@ func TestUploadRules(t *testing.T) {
 
 	body, ctype = multipartBody(t, map[string]string{"avatar": ""})
 	in = avatarForm{}
-	_, fb = bindForm(t, body, ctype, &in)
-	if got := fb.Errors["avatar"]; len(got) != 1 || got[0] != "The avatar field is required." {
+	_, fb = bindMultipart(t, body, ctype, &in)
+	if want := map[string][]string{"avatar": {"The avatar field is required."}}; !reflect.DeepEqual(fb.Errors, want) {
 		t.Fatalf("errors = %v", fb.Errors)
 	}
 }
@@ -126,29 +140,50 @@ func TestUploadCannotComeFromJSON(t *testing.T) {
 	}
 }
 
-func TestParseSize(t *testing.T) {
-	for in, want := range map[string]int64{"2MB": 2 << 20, "1.5kb": 1536, "10B": 10, "1GB": 1 << 30} {
-		if got := parseSize(in); got != want {
-			t.Errorf("%s = %d, want %d", in, got, want)
+func TestUploadSizeUnits(t *testing.T) {
+	type sized struct {
+		Bytes *Upload `json:"bytes" binding:"omitempty,maxsize=10B"`
+		Kilo  *Upload `json:"kilo"  binding:"omitempty,maxsize=1.5kb"`
+		Mega  *Upload `json:"mega"  binding:"omitempty,maxsize=2MB"`
+		Min   *Upload `json:"min"   binding:"omitempty,minsize=1KB"`
+	}
+	for _, tc := range []struct {
+		field string
+		size  int
+		err   string
+	}{
+		{"bytes", 10, ""},
+		{"bytes", 11, "The bytes field must not be greater than 10B."},
+		{"kilo", 1536, ""},
+		{"kilo", 1537, "The kilo field must not be greater than 1.5kb."},
+		{"mega", 2 << 20, ""},
+		{"mega", 2<<20 + 1, "The mega field must not be greater than 2MB."},
+		{"min", 1024, ""},
+		{"min", 1023, "The min field must be at least 1KB."},
+	} {
+		body, ctype := multipartBody(t, nil, formPart{tc.field, "f.bin", make([]byte, tc.size)})
+		var in sized
+		code, fb := bindMultipart(t, body, ctype, &in)
+		var want map[string][]string
+		if tc.err != "" {
+			want = map[string][]string{tc.field: {tc.err}}
+		}
+		if !reflect.DeepEqual(fb.Errors, want) || (tc.err == "") != (code == http.StatusOK) {
+			t.Errorf("%s %d bytes: %d %v", tc.field, tc.size, code, fb.Errors)
 		}
 	}
-	defer func() {
-		if recover() == nil {
-			t.Error("parseSize(2) did not panic")
-		}
-	}()
-	parseSize("2")
 }
 
-func bindForm(t *testing.T, body []byte, ctype string, in any) (int, failBody) {
-	t.Helper()
-	w := bindRequest(t, ctype, body, in)
-	var fb failBody
-	if w.Code == http.StatusOK {
-		t.Fatalf("bound: %+v", in)
+func TestUploadSizeWithoutUnitPanics(t *testing.T) {
+	var in struct {
+		File *Upload `json:"file" binding:"maxsize=2"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &fb); err != nil {
-		t.Fatalf("%d %s", w.Code, w.Body)
-	}
-	return w.Code, fb
+	body, ctype := multipartBody(t, nil, formPart{"file", "f.bin", []byte("x")})
+	defer func() {
+		r := recover()
+		if _, isRuntime := r.(runtime.Error); r == nil || isRuntime {
+			t.Fatalf("recovered %v, want a panic about the size", r)
+		}
+	}()
+	bindRequest(t, ctype, body, &in)
 }

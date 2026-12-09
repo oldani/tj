@@ -1,4 +1,4 @@
-package api
+package tests
 
 import (
 	"encoding/json/v2"
@@ -10,6 +10,8 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
+
+	. "github.com/oldani/tj/api"
 )
 
 type optAddress struct {
@@ -85,19 +87,16 @@ func TestOptionalJSON(t *testing.T) {
 
 func TestOptionalForm(t *testing.T) {
 	var in editProfile
-	var errs fieldErrors
-	decodeForm(&in, url.Values{"name": {"Ada"}, "bio": {""}, "quantity": {""}, "address[city]": {"Rome"}}, nil, &errs)
-	if !errs.empty() || !in.Name.Set || in.Name.Value != "Ada" || !in.Bio.Set || in.Bio.Value != nil ||
-		!in.Quantity.Set || !in.Quantity.null || in.Address.Value.City != "Rome" || in.Owner.Set {
-		t.Fatalf("%+v %v", in, errs.errs)
+	code, body := bindForm(t, url.Values{"name": {"Ada"}, "bio": {""}, "address[city]": {"Rome"}}, &in)
+	if code != http.StatusOK || in.Name != Some("ada") || !in.Bio.Set || in.Bio.Value != nil ||
+		in.Quantity.Set || in.Address != Some(optAddress{City: "Rome"}) || in.Owner.Set {
+		t.Fatalf("%d %v %+v", code, body.Errors, in)
 	}
 
 	in = editProfile{}
-	w := bindRequest(t, "application/x-www-form-urlencoded", []byte("quantity=&name=Ada"), &in)
-	var body failBody
-	_ = json.Unmarshal(w.Body.Bytes(), &body)
-	if w.Code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, map[string][]string{"quantity": {"The amount field is required."}}) {
-		t.Fatalf("%d %s", w.Code, w.Body)
+	code, body = bindForm(t, url.Values{"quantity": {""}, "name": {"Ada"}}, &in)
+	if code != http.StatusUnprocessableEntity || !reflect.DeepEqual(body.Errors, map[string][]string{"quantity": {"The amount field is required."}}) {
+		t.Fatalf("%d %v", code, body.Errors)
 	}
 }
 
@@ -134,6 +133,7 @@ func TestOmittedOptionalSkipsRules(t *testing.T) {
 	if err := RegisterRule("counted", func(validator.FieldLevel) bool { countedCalls.Add(1); return true }, "x"); err != nil {
 		t.Fatal(err)
 	}
+	countedCalls.Store(0)
 	var in countedInput
 	if code, body := bindJSON(t, `{"items":[{}]}`, &in); code != http.StatusOK || countedCalls.Load() != 0 {
 		t.Fatalf("%d %v calls=%d", code, body.Errors, countedCalls.Load())
@@ -160,20 +160,31 @@ func TestAnonymousRootPaths(t *testing.T) {
 	}
 }
 
+type staleAddress struct {
+	City string `json:"city"`
+	Zip  string `json:"zip"`
+}
+
+type staleProfile struct {
+	Bio      Optional[*string]      `json:"bio"`
+	Quantity Optional[*int]         `json:"quantity"`
+	Address  Optional[staleAddress] `json:"address"`
+	Tags     Optional[[]string]     `json:"tags"`
+}
+
 func TestOptionalPresenceClearsPreviousValue(t *testing.T) {
 	old := "old"
-	in := editProfile{Bio: Some(&old), Quantity: Some(5), Address: Some(optAddress{City: "Rome"})}
-	var errs fieldErrors
-	decodeForm(&in, url.Values{"bio": {""}, "quantity": {""}, "address[zip]": {"x"}}, nil, &errs)
-	if !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.null || in.Quantity.Value != 0 || in.Address.Value.City != "" {
-		t.Fatalf("form kept stale values: %+v", in)
+	in := staleProfile{Bio: Some(&old), Quantity: Some(ptr(5)), Address: Some(staleAddress{City: "Rome"})}
+	code, body := bindForm(t, url.Values{"bio": {""}, "quantity": {""}, "address[zip]": {"x"}}, &in)
+	if code != http.StatusOK || !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.Set || in.Quantity.Value != nil ||
+		in.Address != Some(staleAddress{Zip: "x"}) {
+		t.Fatalf("form kept stale values: %d %v %+v", code, body.Errors, in)
 	}
 
-	in = editProfile{Bio: Some(&old), Quantity: Some(5), Tags: Some([]string{"a"})}
-	if err := json.Unmarshal([]byte(`{"bio":null,"quantity":null,"tags":["b"]}`), &in); err != nil {
-		t.Fatal(err)
-	}
-	if in.Bio.Value != nil || in.Quantity.Value != 0 || !reflect.DeepEqual(in.Tags.Value, []string{"b"}) {
-		t.Fatalf("json kept stale values: %+v", in)
+	in = staleProfile{Bio: Some(&old), Quantity: Some(ptr(5)), Tags: Some([]string{"a"})}
+	code, body = bindJSON(t, `{"bio":null,"quantity":null,"tags":["b"]}`, &in)
+	if code != http.StatusOK || !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.Set || in.Quantity.Value != nil ||
+		!reflect.DeepEqual(in.Tags.Value, []string{"b"}) {
+		t.Fatalf("json kept stale values: %d %v %+v", code, body.Errors, in)
 	}
 }
