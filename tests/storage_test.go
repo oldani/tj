@@ -36,8 +36,8 @@ func TestStorageLocal(t *testing.T) {
 		t.Fatalf("data = %q", data)
 	}
 	for _, bad := range []string{"../escape", "/abs", "a/../../b", ""} {
-		if err := storage.Put(c, bad, strings.NewReader("x")); err == nil {
-			t.Errorf("key %q accepted", bad)
+		if err := storage.Put(c, bad, strings.NewReader("x")); !errors.Is(err, storage.ErrInvalidKey) {
+			t.Errorf("key %q: %v", bad, err)
 		}
 	}
 	if err := storage.Delete(c, "a/b/hello.txt"); err != nil {

@@ -1,10 +1,14 @@
-package nocomments
+package nocomments_test
 
 import (
+	"errors"
+	"go/scanner"
 	"os"
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/oldani/tj/cmd/tj/internal/nocomments"
 )
 
 func TestCheck(t *testing.T) {
@@ -44,7 +48,7 @@ func TestCheck(t *testing.T) {
 		}
 	}
 
-	got, err := Check(root)
+	got, err := nocomments.Check(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +76,7 @@ func TestCheckParseError(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "bad.go"), []byte("package"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Check(root); err == nil {
-		t.Fatal("want a parse error")
+	if _, err := nocomments.Check(root); !errors.As(err, new(scanner.ErrorList)) {
+		t.Fatalf("err = %v, want a parse error", err)
 	}
 }

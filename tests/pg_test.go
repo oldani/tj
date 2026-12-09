@@ -95,7 +95,11 @@ func TestPgTx(t *testing.T) {
 	}
 
 	func() {
-		defer func() { _ = recover() }()
+		defer func() {
+			if r := recover(); r != "boom" {
+				t.Errorf("Tx swallowed or changed the panic: %v", r)
+			}
+		}()
 		_ = pg.Tx(c, func(c context.Context) error {
 			_ = insert(c, "b@example.com")
 			panic("boom")

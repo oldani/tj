@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,8 +20,8 @@ func TestSuperviseStopsAllGroups(t *testing.T) {
 
 	start := time.Now()
 	err := supervise([]*proc{stubborn, failing})
-	if err == nil || !strings.Contains(err.Error(), "b exited") {
-		t.Fatalf("err = %v", err)
+	if exit, ok := errors.AsType[*exec.ExitError](err); !ok || exit.ExitCode() != 3 {
+		t.Fatalf("err = %v, want b's exit status 3", err)
 	}
 	if time.Since(start) > shutdownGrace+5*time.Second {
 		t.Fatalf("took %v", time.Since(start))
@@ -40,8 +42,8 @@ func TestSuperviseStartFailure(t *testing.T) {
 	ok := &proc{name: "a", cmd: exec.Command("sleep", "60")}
 	missing := &proc{name: "b", cmd: exec.Command(filepath.Join(t.TempDir(), "nope"))}
 	start := time.Now()
-	if err := supervise([]*proc{ok, missing}); err == nil {
-		t.Fatal("no error for a missing binary")
+	if err := supervise([]*proc{ok, missing}); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("err = %v, want the missing binary", err)
 	}
 	if time.Since(start) > 5*time.Second {
 		t.Fatalf("took %v", time.Since(start))

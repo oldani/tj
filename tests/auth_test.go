@@ -278,8 +278,8 @@ func TestSetPasswordEndsSessions(t *testing.T) {
 	}
 
 	tt.Client.LoginAs(id)
-	if err := auth.SetPassword(ctx(tt), id, strings.Repeat("x", 73)); err == nil {
-		t.Fatal("73-byte password accepted")
+	if err := auth.SetPassword(ctx(tt), id, strings.Repeat("x", 73)); !errors.Is(err, auth.ErrPasswordTooLong) {
+		t.Fatalf("73-byte password: %v", err)
 	}
 	tt.Client.Get("/api/me").AssertStatus(http.StatusOK)
 }
