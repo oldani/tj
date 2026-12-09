@@ -112,16 +112,24 @@ func (i *Instance) MigrateUp(ctx context.Context, out io.Writer) error {
 	return migrate.Up(ctx, i.pool, i.app.migrations, out)
 }
 
-func (i *Instance) checkOwnTables(ctx context.Context) error {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+func (i *Instance) checkSchema(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(i.Attach(ctx), 5*time.Second)
 	defer cancel()
 	pending, err := migrate.OwnPending(ctx, i.pool)
 	if err != nil {
 		i.Logger.Warn("could not check tj's migrations", "err", err)
-		return nil
-	}
-	if pending {
+	} else if pending {
 		return fmt.Errorf("the database is missing tj's latest tables; run `%s migrate up`", i.app.name)
+	}
+	for _, check := range core.SchemaChecks() {
+		problem, err := check(ctx)
+		if err != nil {
+			i.Logger.Warn("could not check the database schema", "err", err)
+			continue
+		}
+		if problem != "" {
+			return fmt.Errorf("%s; run `%s migrate up` if a pending migration adds it", problem, i.app.name)
+		}
 	}
 	return nil
 }

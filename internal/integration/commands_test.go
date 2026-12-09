@@ -84,3 +84,12 @@ func TestStaleTJTablesStopWorkers(t *testing.T) {
 	tt.Command("queue", "work", "--once").AssertFailed()
 	tt.AssertReportedWhere(func(err error) bool { return strings.Contains(err.Error(), "migrate up") })
 }
+
+func TestAuthNeedsUsersColumns(t *testing.T) {
+	tt := tjtest.New(t)
+	tt.Exec(`ALTER TABLE users RENAME COLUMN password_hash TO password`)
+	tt.Command("queue", "work", "--once").AssertFailed()
+	tt.AssertReportedWhere(func(err error) bool {
+		return strings.Contains(err.Error(), "tj/auth needs a users table") && strings.Contains(err.Error(), "missing password_hash")
+	})
+}

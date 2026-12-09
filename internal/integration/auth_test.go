@@ -40,7 +40,7 @@ func TestCookieSession(t *testing.T) {
 
 	tt.Client.Post("/api/logout", nil).AssertStatus(http.StatusNoContent)
 	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions WHERE user_id = $1`, id); n != 0 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_sessions WHERE user_id = $1`, id); n != 0 {
 		t.Fatalf("sessions left after logout: %d", n)
 	}
 }
@@ -51,13 +51,13 @@ func TestSessionExpiryAndSliding(t *testing.T) {
 	id := tt.CreateUser("ada@example.com", "correct horse")
 	tt.Client.LoginAs(id)
 
-	tt.Exec(`UPDATE sessions SET expires_at = now() + interval '1 hour' WHERE user_id = $1`, id)
+	tt.Exec(`UPDATE tj_sessions SET expires_at = now() + interval '1 hour' WHERE user_id = $1`, id)
 	tt.Client.Get("/api/me").AssertStatus(http.StatusOK)
-	if left := tjtest.Get[float64](tt, `SELECT extract(epoch FROM expires_at - now()) FROM sessions WHERE user_id = $1`, id); left < (719 * time.Hour).Seconds() {
+	if left := tjtest.Get[float64](tt, `SELECT extract(epoch FROM expires_at - now()) FROM tj_sessions WHERE user_id = $1`, id); left < (719 * time.Hour).Seconds() {
 		t.Fatalf("session not extended: %v s left", left)
 	}
 
-	tt.Exec(`UPDATE sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1`, id)
+	tt.Exec(`UPDATE tj_sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1`, id)
 	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
 }
 
@@ -126,8 +126,8 @@ func TestPruneSessionsKeepsReuseDetection(t *testing.T) {
 	if err := auth.Revoke(ctx(tt), dead.RefreshToken); err != nil {
 		t.Fatal(err)
 	}
-	tt.Exec(`UPDATE sessions SET expires_at = now() - interval '1 hour' WHERE revoked_at IS NOT NULL`)
-	tt.Exec(`INSERT INTO sessions (user_id, kind, token_hash, expires_at) VALUES ($1, 'cookie', 'old', now() - interval '1 hour')`, id)
+	tt.Exec(`UPDATE tj_sessions SET expires_at = now() - interval '1 hour' WHERE revoked_at IS NOT NULL`)
+	tt.Exec(`INSERT INTO tj_sessions (user_id, kind, token_hash, expires_at) VALUES ($1, 'cookie', 'old', now() - interval '1 hour')`, id)
 
 	if _, err := auth.NewSession(ctx(tt), id); err != nil {
 		t.Fatal(err)
@@ -135,7 +135,7 @@ func TestPruneSessionsKeepsReuseDetection(t *testing.T) {
 	if n, err := auth.PruneSessions(ctx(tt)); err != nil || n != 0 {
 		t.Fatalf("second prune deleted %d rows (%v), want 0", n, err)
 	}
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions WHERE kind = 'refresh'`); n != 2 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_sessions WHERE kind = 'refresh'`); n != 2 {
 		t.Fatalf("%d refresh rows, want the live family's 2", n)
 	}
 
@@ -219,7 +219,7 @@ func TestLoginCSRF(t *testing.T) {
 	form.Header.Set("Content-Type", "text/plain")
 	form.Post("/api/login", []byte(`{"email":"ada@example.com","password":"correct horse"}`)).
 		AssertStatus(http.StatusUnsupportedMediaType)
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions`); n != 0 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_sessions`); n != 0 {
 		t.Fatalf("%d sessions created", n)
 	}
 
@@ -247,9 +247,9 @@ func TestRefreshReuseRace(t *testing.T) {
 		wg.Go(func() { _, _ = auth.Refresh(ctx(tt), second.RefreshToken) })
 		wg.Wait()
 
-		live := tjtest.Get[int](tt, `SELECT count(*) FROM sessions
+		live := tjtest.Get[int](tt, `SELECT count(*) FROM tj_sessions
 			WHERE kind = 'refresh' AND revoked_at IS NULL
-			AND family_id = (SELECT family_id FROM sessions WHERE token_hash = sha256($1::bytea))`,
+			AND family_id = (SELECT family_id FROM tj_sessions WHERE token_hash = sha256($1::bytea))`,
 			[]byte(first.RefreshToken))
 		if live != 0 {
 			t.Fatalf("%d live tokens left in a reused chain", live)
@@ -307,4 +307,31 @@ func TestCORS(t *testing.T) {
 	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
 	tt.Client.Header.Set("Origin", "https://app.example")
 	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusNoContent)
+}
+
+func TestDeletedUserSessions(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	id := tt.CreateUser("ada@example.com", "correct horse")
+	tt.Client.LoginAs(id)
+	tokens, err := auth.IssueTokens(ctx(tt), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep := tt.CreateUser("bob@example.com", "correct horse")
+	if _, err := auth.NewSession(ctx(tt), keep); err != nil {
+		t.Fatal(err)
+	}
+
+	tt.Exec(`DELETE FROM users WHERE id = $1`, id)
+	tt.Client.Get("/api/me").AssertStatus(http.StatusUnauthorized)
+	if _, err := auth.Refresh(ctx(tt), tokens.RefreshToken); !errors.Is(err, auth.ErrInvalidToken) {
+		t.Fatalf("refresh for a deleted user: %v", err)
+	}
+	if n, err := auth.PruneSessions(ctx(tt)); err != nil || n != 2 {
+		t.Fatalf("prune deleted %d rows (%v), want the deleted user's 2", n, err)
+	}
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_sessions`); n != 1 {
+		t.Fatalf("%d sessions left, want the live user's 1", n)
+	}
 }

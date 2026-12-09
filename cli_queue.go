@@ -84,7 +84,7 @@ func (a *App) queueCommands(open opener) []*cli.Command {
 }
 
 func (a *App) work(ctx context.Context, i *Instance, cmd *cli.Command) error {
-	if err := i.checkOwnTables(ctx); err != nil {
+	if err := i.checkSchema(ctx); err != nil {
 		return err
 	}
 	s := i.settings

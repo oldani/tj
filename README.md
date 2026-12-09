@@ -54,7 +54,7 @@ app's [commands](#commands). Migrations run only with an
 explicit `migrate up`.
 
 tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
-`tj_job_schedules` and `tj_tls_certs`. Their migrations ship inside tj, apply
+`tj_job_schedules`, `tj_sessions` and `tj_tls_certs`. Their migrations ship inside tj, apply
 before yours on `migrate up`, are recorded in `tj_db_version` and show as
 `tj/…` in `migrate status`. They only go forward; `migrate down` rolls back
 your migrations only. After upgrading tj, `serve` and `queue work` refuse to
@@ -328,8 +328,13 @@ user's sessions and refresh tokens in one transaction; access JWTs already
 issued stay valid until they expire. `PruneSessions` deletes expired cookie
 sessions and refresh tokens whose whole family is expired or revoked; it keeps
 rotated tokens while their family is live, so replaying one still revokes the
-family. The scaffold runs it hourly (`jobs.PruneSessions`). tj has no auth routes
-or user type: the scaffold's `handlers/auth.go` and `db/users.go` are yours.
+family. It also deletes sessions whose user is gone; those stop authenticating as
+soon as the user row is deleted. The scaffold runs it hourly (`jobs.PruneSessions`).
+Sessions and refresh tokens live in tj's `tj_sessions`. tj has no auth routes or
+user type: the `users` table and the scaffold's `handlers/auth.go` and
+`db/users.go` are yours. `tj/auth` reads and writes only `users.id`, `email` and
+`password_hash`; in an app that imports `tj/auth`, `serve` and `queue work`
+refuse to start until those columns exist.
 
 ### Storage — `tj/storage`
 

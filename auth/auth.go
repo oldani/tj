@@ -72,7 +72,7 @@ func NormalizeEmail(email string) string { return strings.ToLower(strings.TrimSp
 
 func Login(c *gin.Context, userID uuid.UUID) error {
 	if old, err := c.Cookie(CookieName); err == nil && old != "" {
-		if _, err := pg.Exec(c, `DELETE FROM sessions WHERE token_hash = $1`, hashToken(old)); err != nil {
+		if _, err := pg.Exec(c, `DELETE FROM tj_sessions WHERE token_hash = $1`, hashToken(old)); err != nil {
 			return err
 		}
 	}
@@ -86,7 +86,7 @@ func Login(c *gin.Context, userID uuid.UUID) error {
 
 func Logout(c *gin.Context) error {
 	if token, err := c.Cookie(CookieName); err == nil && token != "" {
-		if _, err := pg.Exec(c, `DELETE FROM sessions WHERE token_hash = $1`, hashToken(token)); err != nil {
+		if _, err := pg.Exec(c, `DELETE FROM tj_sessions WHERE token_hash = $1`, hashToken(token)); err != nil {
 			return err
 		}
 	}
@@ -94,8 +94,9 @@ func Logout(c *gin.Context) error {
 	return nil
 }
 
-const pruneSessions = `DELETE FROM sessions s WHERE s.expires_at < now() AND (s.kind = 'cookie' OR NOT EXISTS (
-	SELECT 1 FROM sessions f WHERE f.family_id = s.family_id AND f.revoked_at IS NULL AND f.expires_at > now()))`
+const pruneSessions = `DELETE FROM tj_sessions s WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.id = s.user_id)
+	OR s.expires_at < now() AND (s.kind = 'cookie' OR NOT EXISTS (
+	SELECT 1 FROM tj_sessions f WHERE f.family_id = s.family_id AND f.revoked_at IS NULL AND f.expires_at > now()))`
 
 func PruneSessions(ctx context.Context) (int64, error) {
 	return pg.Exec(ctx, pruneSessions)
@@ -106,7 +107,7 @@ func NewSession(ctx context.Context, userID uuid.UUID) (string, error) {
 		return "", err
 	}
 	token := newToken()
-	_, err := pg.Exec(ctx, `INSERT INTO sessions (user_id, kind, token_hash, expires_at)
+	_, err := pg.Exec(ctx, `INSERT INTO tj_sessions (user_id, kind, token_hash, expires_at)
 		VALUES ($1, 'cookie', $2, now() + $3 * interval '1 second')`,
 		userID, hashToken(token), seconds(core.From(ctx).SessionTTL))
 	return token, err
@@ -130,7 +131,7 @@ func SetPassword(ctx context.Context, userID uuid.UUID, password string) error {
 }
 
 func RevokeAll(ctx context.Context, userID uuid.UUID) error {
-	_, err := pg.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+	_, err := pg.Exec(ctx, `DELETE FROM tj_sessions WHERE user_id = $1`, userID)
 	return err
 }
 
@@ -152,8 +153,8 @@ func sessionUser(c *gin.Context, token string) (uuid.UUID, bool) {
 		UserID    uuid.UUID
 		ExpiresAt time.Time
 	}
-	s, err := pg.Get[row](c, `SELECT user_id, expires_at FROM sessions
-		WHERE token_hash = $1 AND kind = 'cookie' AND expires_at > now()`, hashToken(token))
+	s, err := pg.Get[row](c, `SELECT s.user_id, s.expires_at FROM tj_sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND s.kind = 'cookie' AND s.expires_at > now()`, hashToken(token))
 	if err != nil {
 		if !errors.Is(err, pgx.ErrNoRows) {
 			core.Logger(c).ErrorContext(c, "session lookup", "err", err)
@@ -161,7 +162,7 @@ func sessionUser(c *gin.Context, token string) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	if time.Until(s.ExpiresAt) < ttl-time.Minute {
-		_, err := pg.Exec(c, `UPDATE sessions SET expires_at = now() + $2 * interval '1 second', last_used_at = now()
+		_, err := pg.Exec(c, `UPDATE tj_sessions SET expires_at = now() + $2 * interval '1 second', last_used_at = now()
 			WHERE token_hash = $1`, hashToken(token), seconds(ttl))
 		if err == nil {
 			setCookie(c, token, ttl)

@@ -42,8 +42,11 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 		if err != nil {
 			return err
 		}
-		s, err := pg.Get[row](ctx, `SELECT user_id, expires_at, revoked_at FROM sessions
-			WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))
+		s, err := pg.Get[row](ctx, `SELECT s.user_id, s.expires_at, s.revoked_at FROM tj_sessions s JOIN users u ON u.id = s.user_id
+			WHERE s.token_hash = $1 AND s.kind = 'refresh'`, hashToken(refreshToken))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrInvalidToken
+		}
 		if err != nil {
 			return err
 		}
@@ -55,7 +58,7 @@ func Refresh(ctx context.Context, refreshToken string) (Tokens, error) {
 		if time.Now().After(s.ExpiresAt) {
 			return ErrInvalidToken
 		}
-		if _, err := pg.Exec(ctx, `UPDATE sessions SET revoked_at = now(), last_used_at = now()
+		if _, err := pg.Exec(ctx, `UPDATE tj_sessions SET revoked_at = now(), last_used_at = now()
 			WHERE token_hash = $1`, hashToken(refreshToken)); err != nil {
 			return err
 		}
@@ -86,7 +89,7 @@ func Revoke(ctx context.Context, refreshToken string) error {
 }
 
 func lockFamily(ctx context.Context, refreshToken string) (uuid.UUID, error) {
-	family, err := pg.Get[uuid.UUID](ctx, `SELECT family_id FROM sessions
+	family, err := pg.Get[uuid.UUID](ctx, `SELECT family_id FROM tj_sessions
 		WHERE token_hash = $1 AND kind = 'refresh'`, hashToken(refreshToken))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, ErrInvalidToken
@@ -99,7 +102,7 @@ func lockFamily(ctx context.Context, refreshToken string) (uuid.UUID, error) {
 }
 
 func revokeFamily(ctx context.Context, family uuid.UUID) error {
-	_, err := pg.Exec(ctx, `UPDATE sessions SET revoked_at = now()
+	_, err := pg.Exec(ctx, `UPDATE tj_sessions SET revoked_at = now()
 		WHERE family_id = $1 AND revoked_at IS NULL`, family)
 	return err
 }
@@ -107,7 +110,7 @@ func revokeFamily(ctx context.Context, family uuid.UUID) error {
 func issue(ctx context.Context, userID, family uuid.UUID) (Tokens, error) {
 	s := core.From(ctx)
 	refresh := newToken()
-	if _, err := pg.Exec(ctx, `INSERT INTO sessions (user_id, kind, token_hash, family_id, expires_at)
+	if _, err := pg.Exec(ctx, `INSERT INTO tj_sessions (user_id, kind, token_hash, family_id, expires_at)
 		VALUES ($1, 'refresh', $2, $3, now() + $4 * interval '1 second')`,
 		userID, hashToken(refresh), family, seconds(s.SessionTTL)); err != nil {
 		return Tokens{}, err

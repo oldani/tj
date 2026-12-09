@@ -21,7 +21,7 @@ func (i *Instance) serve(ctx context.Context) error {
 	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 && !s.TLS() {
 		return &EnvError{Invalid: []string{"ALLOWED_HOSTS: required in serve mode (comma-separated hosts, or * for any)"}}
 	}
-	if err := i.checkOwnTables(ctx); err != nil {
+	if err := i.checkSchema(ctx); err != nil {
 		return err
 	}
 	h, err := i.Handler()

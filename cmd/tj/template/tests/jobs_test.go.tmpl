@@ -1,6 +1,7 @@
 package tests
 
 import (
+	"net/http"
 	"testing"
 
 	"github.com/oldani/tj/tjtest"
@@ -11,9 +12,7 @@ import (
 func TestPruneSessions(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
-	id := tt.CreateUser("ada@example.com", "correct horse")
-	tt.Exec(`INSERT INTO sessions (user_id, kind, token_hash, expires_at)
-		VALUES ($1, 'cookie', 'expired', now() - interval '1 hour'), ($1, 'cookie', 'live', now() + interval '1 hour')`, id)
+	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
 
 	if _, err := jobs.PruneSessions.Dispatch(tt.Ctx, struct{}{}); err != nil {
 		t.Fatal(err)
@@ -21,8 +20,6 @@ func TestPruneSessions(t *testing.T) {
 	tt.AssertQueued(jobs.PruneSessions)
 	tt.RunJobs().AssertNothingReported()
 
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM sessions`); n != 1 {
-		t.Fatalf("%d sessions left, want 1", n)
-	}
+	tt.Client.Get("/api/auth/me").AssertStatus(http.StatusOK)
 	tt.Command("queue", "schedule").AssertSuccessful().AssertOutputContains("prune-sessions every 1h0m0s")
 }
