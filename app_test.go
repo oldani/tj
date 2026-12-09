@@ -15,6 +15,7 @@ import (
 	"github.com/urfave/cli/v3"
 
 	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/queue"
 )
 
 type testSettings struct{ Settings }
@@ -281,6 +282,29 @@ func TestCommandNamesAreUnique(t *testing.T) {
 		}()
 	}
 	newTestApp(t).Commands(&cli.Command{Name: "a:b"}).Commands(&cli.Command{Name: "a:c", Aliases: []string{"ac"}})
+}
+
+func TestJobNamesAreUnique(t *testing.T) {
+	handler := func(context.Context, struct{}) error { return nil }
+	welcome := queue.Define("welcome", handler)
+	other := queue.Define("welcome", handler)
+	failing := welcome.OnFail(func(context.Context, struct{}, error) error { return nil })
+	for name, register := range map[string]func(*App){
+		"same name":        func(a *App) { a.Jobs(welcome, other) },
+		"OnFail copy":      func(a *App) { a.Jobs(welcome, failing) },
+		"scheduled twice":  func(a *App) { a.Schedule(welcome.Every(time.Hour, struct{}{}), welcome.Every(time.Hour, struct{}{})) },
+		"schedule clashes": func(a *App) { a.Jobs(welcome).Schedule(other.Every(time.Hour, struct{}{})) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: no panic", name)
+				}
+			}()
+			register(newTestApp(t))
+		}()
+	}
+	newTestApp(t).Jobs(welcome, welcome).Schedule(welcome.Every(time.Hour, struct{}{}), welcome.Cron("@daily", struct{}{}))
 }
 
 func TestCommandsGroupedByPrefix(t *testing.T) {

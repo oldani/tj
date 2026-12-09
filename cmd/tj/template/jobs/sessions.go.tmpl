@@ -4,11 +4,10 @@ import (
 	"context"
 
 	"github.com/oldani/tj/auth"
+	"github.com/oldani/tj/queue"
 )
 
-type PruneSessions struct{}
-
-func (PruneSessions) Handle(ctx context.Context) error {
+var PruneSessions = queue.Define("prune-sessions", func(ctx context.Context, _ struct{}) error {
 	_, err := auth.PruneSessions(ctx)
 	return err
-}
+})

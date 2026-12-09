@@ -23,5 +23,5 @@ In development open http://localhost:5173 (Vite, proxying `/api` to Go on :8080)
 docker build --build-arg VERSION=$(git describe --tags --always) -t [[.Name]] .
 docker run --env-file prod.env [[.Name]] migrate up
 docker run --env-file prod.env -p 8080:8080 [[.Name]]   # WORKERS=4 also runs jobs here
-docker run --env-file prod.env [[.Name]] queue work --concurrency 4   # or in their own process
+docker run --env-file prod.env [[.Name]] queue work --workers 4   # or in their own process
 ```

@@ -1,4 +1,4 @@
-package queue
+package jobs
 
 import (
 	"context"
@@ -97,45 +97,107 @@ func TestCronRejects(t *testing.T) {
 	}
 }
 
-type tick struct{}
+func testDef(name string, o Options) *Def {
+	d, err := NewDef(name, o, func([]byte) (any, error) { return nil, nil }, func(context.Context, any) error { return nil })
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
 
-func (tick) Handle(context.Context) error { return nil }
+var (
+	tick   = testDef("tick", Options{})
+	tagged = testDef("tagged", Options{})
+	report = testDef("report", Options{})
+)
 
-type tagged struct{ Tags map[string]int }
-
-func (tagged) Handle(context.Context) error { return nil }
-
-type report struct{ Kind string }
-
-func (report) Handle(context.Context) error { return nil }
+type reportArgs struct{ Kind string }
 
 func TestPeriodic(t *testing.T) {
-	p := Every(time.Hour, tick{})
+	p := Every(tick, time.Hour, struct{}{})
 	if got := p.String(); got != "tick every 1h0m0s" {
 		t.Fatalf("String() = %q", got)
 	}
 	ny, _ := time.LoadLocation("America/New_York")
-	if p := Cron("@daily", report{Kind: "sales"}).In(ny); p.String() != "report @daily America/New_York" || p.Args() != `{"Kind":"sales"}` {
-		t.Fatalf("String() = %q, Args() = %q", p.String(), p.Args())
+	if p := Cron(report, "@daily", reportArgs{Kind: "sales"}).In(ny); p.String() != `report @daily America/New_York {"Kind":"sales"}` {
+		t.Fatalf("String() = %q", p.String())
 	}
 	from := time.Date(2026, 1, 1, 10, 20, 0, 0, time.UTC)
 	if got := p.Next(from); !got.Equal(time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC)) {
 		t.Fatalf("Next = %s", got)
 	}
 	for range 20 {
-		p := Every(time.Hour, tagged{Tags: map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5}})
-		if got := p.Key(); got != Every(time.Hour, tagged{Tags: map[string]int{"e": 5, "d": 4, "c": 3, "b": 2, "a": 1}}).Key() ||
+		p := Every(tagged, time.Hour, map[string]int{"a": 1, "b": 2, "c": 3, "d": 4, "e": 5})
+		if got := p.key(); got != Every(tagged, time.Hour, map[string]int{"e": 5, "d": 4, "c": 3, "b": 2, "a": 1}).key() ||
 			!strings.HasPrefix(got, "tagged every 1h0m0s ") || len(got) != len("tagged every 1h0m0s ")+16 {
-			t.Fatalf("Key() = %q, want a stable bounded key", got)
+			t.Fatalf("key() = %q, want a stable bounded key", got)
 		}
 	}
-	if got := Every(time.Hour, tick{}).Key(); got != "tick every 1h0m0s" {
-		t.Fatalf("Key() = %q", got)
+	if got := Every(tick, time.Hour, struct{}{}).key(); got != "tick every 1h0m0s" {
+		t.Fatalf("key() = %q", got)
 	}
-	defer func() {
-		if recover() == nil {
-			t.Fatal("a schedule that never runs did not panic")
+}
+
+func TestScheduleRejects(t *testing.T) {
+	for name, schedule := range map[string]func(){
+		"sub-second":  func() { Every(tick, time.Millisecond, struct{}{}) },
+		"bad cron":    func() { Cron(tick, "* * *", struct{}{}) },
+		"never runs":  func() { Cron(tick, "0 0 31 2 *", struct{}{}) },
+		"In on Every": func() { Every(tick, time.Hour, struct{}{}).In(time.UTC) },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s did not panic", name)
+				}
+			}()
+			schedule()
+		}()
+	}
+}
+
+func TestNewDef(t *testing.T) {
+	for name, o := range map[string]struct {
+		name string
+		opts Options
+	}{
+		"empty name":  {"", Options{}},
+		"spaced name": {"send welcome", Options{}},
+		"long name":   {strings.Repeat("j", 101), Options{}},
+		"long queue":  {"long-queue", Options{Queue: strings.Repeat("q", 101)}},
+	} {
+		if _, err := NewDef(o.name, o.opts, nil, nil); err == nil {
+			t.Errorf("%s: no error", name)
 		}
-	}()
-	Cron("0 0 31 2 *", tick{})
+	}
+	d := testDef("defaults", Options{Backoff: []time.Duration{time.Second, time.Minute}})
+	if o := d.opts; o.Queue != DefaultQueue || o.Tries != 1 || o.Timeout != DefaultTimeout || o.backoff(5) != time.Minute {
+		t.Fatalf("options = %+v", o)
+	}
+	failing := WithOnFail(d, func(context.Context, any, error) error { return nil })
+	if d.onFail != nil || failing.onFail == nil || failing.Name() != "defaults" {
+		t.Fatal("WithOnFail changed the original definition or lost the hook")
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	r := NewRegistry()
+	if err := r.Add(tick); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Add(tick); err != nil {
+		t.Fatalf("adding the same definition twice: %v", err)
+	}
+	if err := r.Add(testDef("tick", Options{})); err == nil {
+		t.Fatal("two definitions named tick")
+	}
+	if err := r.AddSchedule(Every(report, time.Hour, reportArgs{Kind: "a"})); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.AddSchedule(Every(report, time.Hour, reportArgs{Kind: "a"})); err == nil {
+		t.Fatal("the same schedule twice")
+	}
+	if !r.Has(report) || r.Has(tagged) || len(r.Schedule()) != 1 {
+		t.Fatal("AddSchedule did not register its job")
+	}
 }

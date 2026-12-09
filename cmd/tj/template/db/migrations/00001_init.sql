@@ -35,7 +35,7 @@ CREATE TABLE tls_certs (
 CREATE TABLE jobs (
     id         uuid PRIMARY KEY DEFAULT uuidv7(),
     queue      text NOT NULL,
-    kind       text NOT NULL,
+    job        text NOT NULL,
     payload    jsonb NOT NULL,
     attempts   int NOT NULL DEFAULT 0,
     run_at     timestamptz NOT NULL DEFAULT now(),
@@ -50,7 +50,7 @@ CREATE INDEX jobs_lease_idx ON jobs (lease) WHERE lease IS NOT NULL;
 CREATE TABLE failed_jobs (
     id         uuid PRIMARY KEY,
     queue      text NOT NULL,
-    kind       text NOT NULL,
+    job        text NOT NULL,
     payload    jsonb NOT NULL,
     attempts   int NOT NULL,
     error      text NOT NULL,

@@ -2,57 +2,55 @@ package tjtest
 
 import (
 	"encoding/json/v2"
-	"reflect"
 
-	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/queue"
 )
 
 func (t *T) RunJobs() *T {
 	t.Helper()
-	if err := queue.Work(t.Ctx, queue.Worker{StopWhenEmpty: true}); err != nil {
+	if err := jobs.WorkOnce(t.Ctx, jobs.WorkOptions{}); err != nil {
 		t.Fatalf("tjtest: run jobs: %v", err)
 	}
 	return t
 }
 
-func (t *T) Queued[J queue.Job]() []J {
+func (t *T) Queued[A any](job *queue.Job[A]) []A {
 	t.Helper()
-	kind, ok := core.JobsOf(t.Ctx).Kind(reflect.TypeFor[J]())
-	if !ok {
-		t.Fatalf("tjtest: %v is not registered with app.Jobs", reflect.TypeFor[J]())
+	if !jobs.RegistryOf(t.Ctx).Has(job) {
+		t.Fatalf("tjtest: %s is not registered with app.Jobs", job.Name())
 	}
-	payloads, err := pg.Select[[]byte](t.Ctx, `SELECT payload FROM jobs WHERE kind = $1 ORDER BY run_at, id`, kind)
+	payloads, err := pg.Select[[]byte](t.Ctx, `SELECT payload FROM jobs WHERE job = $1 ORDER BY run_at, id`, job.Name())
 	if err != nil {
 		t.Fatalf("tjtest: queued jobs: %v", err)
 	}
-	out := make([]J, len(payloads))
+	out := make([]A, len(payloads))
 	for i, p := range payloads {
 		if err := json.Unmarshal(p, &out[i]); err != nil {
-			t.Fatalf("tjtest: decode %s: %v", kind, err)
+			t.Fatalf("tjtest: decode %s: %v", job.Name(), err)
 		}
 	}
 	return out
 }
 
-func (t *T) AssertQueued[J queue.Job](match ...func(J) bool) *T {
+func (t *T) AssertQueued[A any](job *queue.Job[A], match ...func(A) bool) *T {
 	t.Helper()
-	if countMatching(t.Queued[J](), match) == 0 {
-		t.Fatalf("no queued %v matches", reflect.TypeFor[J]())
+	if countMatching(t.Queued(job), match) == 0 {
+		t.Fatalf("no queued %s matches", job.Name())
 	}
 	return t
 }
 
-func (t *T) AssertNotQueued[J queue.Job](match ...func(J) bool) *T {
+func (t *T) AssertNotQueued[A any](job *queue.Job[A], match ...func(A) bool) *T {
 	t.Helper()
-	if n := countMatching(t.Queued[J](), match); n > 0 {
-		t.Fatalf("%d queued %v match, want none", n, reflect.TypeFor[J]())
+	if n := countMatching(t.Queued(job), match); n > 0 {
+		t.Fatalf("%d queued %s match, want none", n, job.Name())
 	}
 	return t
 }
 
-func countMatching[J any](jobs []J, match []func(J) bool) int {
+func countMatching[A any](jobs []A, match []func(A) bool) int {
 	n := 0
 	for _, j := range jobs {
 		ok := true

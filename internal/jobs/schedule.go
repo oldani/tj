@@ -1,4 +1,4 @@
-package queue
+package jobs
 
 import (
 	"context"
@@ -13,37 +13,37 @@ import (
 )
 
 type Periodic struct {
-	job   Job
-	kind  string
-	args  string
-	every time.Duration
-	cron  *cronSpec
-	spec  string
-	loc   *time.Location
+	job     Definition
+	payload []byte
+	args    string
+	every   time.Duration
+	cron    *cronSpec
+	spec    string
+	loc     *time.Location
 }
 
-func Every(d time.Duration, job Job) *Periodic {
+func Every(job Definition, d time.Duration, args any) *Periodic {
 	if d < time.Second {
-		panic(fmt.Sprintf("queue: Every(%s): the interval must be at least a second", d))
+		panic(fmt.Sprintf("queue: %s.Every(%s): the interval must be at least a second", job.Name(), d))
 	}
-	return newPeriodic(job, &Periodic{every: d, spec: "every " + d.String()})
+	return newPeriodic(job, args, &Periodic{every: d, spec: "every " + d.String()})
 }
 
-func Cron(spec string, job Job) *Periodic {
+func Cron(job Definition, spec string, args any) *Periodic {
 	c, err := parseCron(spec)
 	if err != nil {
-		panic(fmt.Sprintf("queue: Cron(%q): %v", spec, err))
+		panic(fmt.Sprintf("queue: %s.Cron(%q): %v", job.Name(), spec, err))
 	}
-	return newPeriodic(job, &Periodic{cron: c, spec: spec, loc: time.UTC})
+	return newPeriodic(job, args, &Periodic{cron: c, spec: spec, loc: time.UTC})
 }
 
-func newPeriodic(job Job, p *Periodic) *Periodic {
+func newPeriodic(job Definition, args any, p *Periodic) *Periodic {
 	p.job = job
-	p.kind = KindOf(job)
-	b, err := json.Marshal(job, json.Deterministic(true))
+	b, err := json.Marshal(args, json.Deterministic(true))
 	if err != nil {
-		panic(fmt.Sprintf("queue: encode %s: %v", p.kind, err))
+		panic(fmt.Sprintf("queue: encode %s: %v", job.Name(), err))
 	}
+	p.payload = b
 	if s := string(b); s != "{}" {
 		p.args = s
 	}
@@ -62,24 +62,27 @@ func (p *Periodic) In(loc *time.Location) *Periodic {
 	return &cp
 }
 
-func (p *Periodic) Job() Job { return p.job }
-
 func (p *Periodic) String() string {
-	s := p.kind + " " + p.spec
+	if p.args == "" {
+		return p.when()
+	}
+	return p.when() + " " + p.args
+}
+
+func (p *Periodic) when() string {
+	s := p.job.Name() + " " + p.spec
 	if p.cron != nil && p.loc != time.UTC {
 		s += " " + p.loc.String()
 	}
 	return s
 }
 
-func (p *Periodic) Args() string { return p.args }
-
-func (p *Periodic) Key() string {
+func (p *Periodic) key() string {
 	if p.args == "" {
-		return p.String()
+		return p.when()
 	}
 	sum := sha256.Sum256([]byte(p.args))
-	return p.String() + " " + hex.EncodeToString(sum[:8])
+	return p.when() + " " + hex.EncodeToString(sum[:8])
 }
 
 func (p *Periodic) Next(after time.Time) time.Time {
@@ -87,6 +90,45 @@ func (p *Periodic) Next(after time.Time) time.Time {
 		return p.cron.next(after, p.loc)
 	}
 	return after.Truncate(p.every).Add(p.every)
+}
+
+type NextRun struct {
+	Schedule *Periodic
+	Last     time.Time
+	Next     time.Time
+}
+
+func NextRuns(ctx context.Context, entries []*Periodic) ([]NextRun, error) {
+	rows, err := pg.Select[scheduleState](ctx, `SELECT name, last_run_at, created_at FROM job_schedules`)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	out := make([]NextRun, len(entries))
+	for i, e := range entries {
+		out[i] = NextRun{Schedule: e}
+		from := now
+		for _, r := range rows {
+			if r.Name != e.key() {
+				continue
+			}
+			from = r.CreatedAt
+			if r.LastRunAt != nil {
+				from, out[i].Last = *r.LastRunAt, *r.LastRunAt
+			}
+		}
+		out[i].Next = e.Next(from)
+		if out[i].Next.Before(now) {
+			out[i].Next = now
+		}
+	}
+	return out, nil
+}
+
+type scheduleState struct {
+	Name      string
+	LastRunAt *time.Time
+	CreatedAt time.Time
 }
 
 type scheduleRow struct {
@@ -111,7 +153,7 @@ func runSchedule(ctx context.Context, log *slog.Logger, entries []*Periodic) {
 func scheduleTick(ctx context.Context, log *slog.Logger, entries []*Periodic, now time.Time) (time.Duration, error) {
 	names := make([]string, len(entries))
 	for i, e := range entries {
-		names[i] = e.Key()
+		names[i] = e.key()
 	}
 	if _, err := pg.Exec(ctx, `INSERT INTO job_schedules (name, created_at)
 		SELECT unnest($1::text[]), $2 ON CONFLICT (name) DO NOTHING`, names, now); err != nil {
@@ -129,7 +171,7 @@ func scheduleTick(ctx context.Context, log *slog.Logger, entries []*Periodic, no
 
 	wait := time.Minute
 	for _, e := range entries {
-		due := e.Next(last[e.Key()])
+		due := e.Next(last[e.key()])
 		if due.After(now) {
 			wait = min(wait, due.Sub(now))
 			continue
@@ -145,11 +187,11 @@ func scheduleTick(ctx context.Context, log *slog.Logger, entries []*Periodic, no
 func enqueue(ctx context.Context, log *slog.Logger, e *Periodic, due, now time.Time) error {
 	return pg.Tx(ctx, func(ctx context.Context) error {
 		n, err := pg.Exec(ctx, `UPDATE job_schedules SET last_run_at = $2 WHERE name = $1 AND coalesce(last_run_at, created_at) < $3`,
-			e.Key(), now, due)
+			e.key(), now, due)
 		if err != nil || n == 0 {
 			return err
 		}
-		id, err := Dispatch(ctx, e.job)
+		id, err := insert(ctx, e.job.Name(), e.job.definition().opts.Queue, e.payload, 0)
 		if err == nil {
 			log.Info("scheduled job queued", "schedule", e.String(), "job_id", id.String())
 		}

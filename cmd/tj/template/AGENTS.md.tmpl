@@ -31,7 +31,7 @@ go test ./...                   # black-box tests in tests/ (needs Docker)
 | `routes/routes.go` | middleware stack and every route (API under `/api`) |
 | `handlers/<feature>.go` | one file per feature; input structs separate from models |
 | `db/<table>.go` | model struct + query functions with inline SQL |
-| `jobs/<feature>.go` | background jobs; list each in `jobs.All`, periodic ones in `jobs.Schedule` |
+| `jobs/<feature>.go` | background jobs (`queue.Define`); list each in `jobs.All`, periodic ones in `jobs.Schedule` |
 | `commands/` | CLI commands, registered in `main.go` and `tests/main_test.go`; results to `cmd.Root().Writer`, messages to `ErrWriter` |
 | `tests/` | black-box HTTP and command tests with `tjtest` |
 | `<integration>/` | one package per external API (`billing/`, `search/`, …) |

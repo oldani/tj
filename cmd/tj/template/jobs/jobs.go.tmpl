@@ -6,10 +6,10 @@ import (
 	"github.com/oldani/tj/queue"
 )
 
-var All = []queue.Job{
-	PruneSessions{},
+var All = []queue.Definition{
+	PruneSessions,
 }
 
 var Schedule = []*queue.Periodic{
-	queue.Every(time.Hour, PruneSessions{}),
+	PruneSessions.Every(time.Hour, struct{}{}),
 }

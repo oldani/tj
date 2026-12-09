@@ -1,4 +1,4 @@
-package queue_test
+package jobs_test
 
 import (
 	"context"
@@ -11,38 +11,27 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/oldani/tj"
+	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/queue"
 	"github.com/oldani/tj/tjtest"
 )
 
 type settings struct{ tj.Settings }
 
-type failing struct{}
-
-func (failing) Options() queue.Options {
-	return queue.Options{Tries: 2, Backoff: []time.Duration{10 * time.Minute}}
-}
-
-func (failing) Handle(context.Context) error { return errors.New("not yet") }
+var (
+	failing = queue.Define("failing", func(context.Context, struct{}) error { return errors.New("not yet") },
+		queue.Options{Tries: 2, Backoff: []time.Duration{10 * time.Minute}})
+	releasing = queue.Define("releasing", func(context.Context, struct{}) error { return queue.Release(0) })
+	child     = queue.Define("child", func(context.Context, struct{}) error { return nil })
+	gated     = queue.Define("gated", func(ctx context.Context, _ struct{}) error {
+		<-gate
+		_, err := child.Dispatch(ctx, struct{}{})
+		close(finished)
+		return err
+	})
+)
 
 var gate, finished chan struct{}
-
-type gated struct{}
-
-func (gated) Handle(ctx context.Context) error {
-	<-gate
-	_, err := queue.Dispatch(ctx, child{})
-	close(finished)
-	return err
-}
-
-type child struct{}
-
-func (child) Handle(context.Context) error { return nil }
-
-type releasing struct{}
-
-func (releasing) Handle(context.Context) error { return queue.Release(0) }
 
 func TestMain(m *testing.M) {
 	flag.Parse()
@@ -51,12 +40,12 @@ func TestMain(m *testing.M) {
 	}
 	tjtest.Main(m, func() *tj.App {
 		return tj.New(func(tj.Mode) settings { return settings{tj.Defaults()} }).
-			Migrations(os.DirFS("../cmd/tj/template/db/migrations")).
-			Jobs(failing{}, releasing{}, gated{}, child{})
+			Migrations(os.DirFS("../../cmd/tj/template/db/migrations")).
+			Jobs(failing, releasing, gated, child)
 	})
 }
 
-func claimOne(tt *tjtest.T, w queue.TestWorker) queue.Claim {
+func claimOne(tt *tjtest.T, w jobs.TestWorker) jobs.Claim {
 	tt.Helper()
 	claims, err := w.Claim(1)
 	if err != nil || len(claims) != 1 {
@@ -65,7 +54,7 @@ func claimOne(tt *tjtest.T, w queue.TestWorker) queue.Claim {
 	return claims[0]
 }
 
-func renew(tt *tjtest.T, w queue.TestWorker, lease uuid.UUID) []uuid.UUID {
+func renew(tt *tjtest.T, w jobs.TestWorker, lease uuid.UUID) []uuid.UUID {
 	tt.Helper()
 	kept, err := w.Renew(lease)
 	if err != nil {
@@ -80,11 +69,11 @@ func TestLateHeartbeatLeavesASettledRetryAlone(t *testing.T) {
 	}
 	t.Parallel()
 	tt := tjtest.New(t)
-	id, err := queue.Dispatch(tt.Ctx, failing{})
+	id, err := failing.Dispatch(tt.Ctx, struct{}{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := queue.NewTestWorker(tt.Ctx)
+	w := jobs.NewTestWorker(tt.Ctx)
 	c := claimOne(tt, w)
 	w.Process(c)
 
@@ -102,10 +91,10 @@ func TestReclaimingAReleasedJobFencesTheOldClaim(t *testing.T) {
 	}
 	t.Parallel()
 	tt := tjtest.New(t)
-	if _, err := queue.Dispatch(tt.Ctx, releasing{}); err != nil {
+	if _, err := releasing.Dispatch(tt.Ctx, struct{}{}); err != nil {
 		t.Fatal(err)
 	}
-	w := queue.NewTestWorker(tt.Ctx)
+	w := jobs.NewTestWorker(tt.Ctx)
 	old := claimOne(tt, w)
 	w.Process(old)
 	next := claimOne(tt, w)
@@ -127,20 +116,20 @@ func TestOneShotWorkerWaitsForChildrenOfRunningJobs(t *testing.T) {
 	}
 	tt := tjtest.New(t)
 	gate, finished = make(chan struct{}), make(chan struct{})
-	if _, err := queue.Dispatch(tt.Ctx, gated{}); err != nil {
+	if _, err := gated.Dispatch(tt.Ctx, struct{}{}); err != nil {
 		t.Fatal(err)
 	}
 	claims := 0
-	queue.SetAfterClaim(func() {
+	jobs.SetAfterClaim(func() {
 		if claims++; claims == 2 {
 			close(gate)
 			<-finished
 			time.Sleep(50 * time.Millisecond)
 		}
 	})
-	defer queue.SetAfterClaim(func() {})
+	defer jobs.SetAfterClaim(func() {})
 
-	if err := queue.Work(tt.Ctx, queue.Worker{Concurrency: 2, StopWhenEmpty: true}); err != nil {
+	if err := jobs.WorkOnce(tt.Ctx, jobs.WorkOptions{Workers: 2}); err != nil {
 		t.Fatal(err)
 	}
 	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs`); n != 0 {

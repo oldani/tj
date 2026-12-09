@@ -14,7 +14,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/oldani/tj/api"
-	"github.com/oldani/tj/queue"
+	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/storage"
 )
 
@@ -128,9 +128,9 @@ func (i *Instance) startWorkers(ctx context.Context) func() error {
 	ctx, cancel := context.WithCancel(i.Attach(ctx))
 	done := make(chan error, 1)
 	go func() {
-		done <- queue.Work(ctx, queue.Worker{Queues: s.Queues, Concurrency: s.Workers, Schedule: i.app.schedule})
+		done <- jobs.Work(ctx, jobs.WorkOptions{Queues: s.Queues, Workers: s.Workers})
 	}()
-	i.Logger.Info("working", "jobs", s.Workers, "queues", queuesLabel(s.Queues), "schedules", len(i.app.schedule))
+	i.Logger.Info("working", "workers", s.Workers, "queues", queuesLabel(s.Queues), "schedules", len(i.app.jobs.Schedule()))
 	return func() error {
 		cancel()
 		return <-done

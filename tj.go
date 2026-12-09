@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path"
-	"reflect"
 	"runtime/debug"
 	"strings"
 	"syscall"
@@ -21,6 +20,7 @@ import (
 
 	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/queue"
 	"github.com/oldani/tj/storage"
@@ -36,8 +36,7 @@ type App struct {
 	commands   []*cli.Command
 	migrations fs.FS
 	frontend   fs.FS
-	jobs       *core.Jobs
-	schedule   []*queue.Periodic
+	jobs       *jobs.Registry
 }
 
 func New[S any, P interface {
@@ -46,7 +45,7 @@ func New[S any, P interface {
 }](newSettings func(Mode) S) *App {
 	return &App{
 		name: binaryName(),
-		jobs: core.NewJobs(),
+		jobs: jobs.NewRegistry(),
 		settings: func(m Mode) core.Provider {
 			s := newSettings(m)
 			return P(&s)
@@ -99,30 +98,22 @@ func (a *App) Commands(cmds ...*cli.Command) *App {
 	return a
 }
 
-func (a *App) Jobs(jobs ...queue.Job) *App {
-	for _, j := range jobs {
-		a.addJob(j)
+func (a *App) Jobs(defs ...queue.Definition) *App {
+	for _, d := range defs {
+		if err := a.jobs.Add(d); err != nil {
+			panic("tj: " + err.Error())
+		}
 	}
 	return a
 }
 
 func (a *App) Schedule(entries ...*queue.Periodic) *App {
 	for _, e := range entries {
-		for _, prev := range a.schedule {
-			if prev.Key() == e.Key() {
-				panic(fmt.Sprintf("tj: %s %s is scheduled twice", e.String(), e.Args()))
-			}
+		if err := a.jobs.AddSchedule(e); err != nil {
+			panic("tj: " + err.Error())
 		}
-		a.addJob(e.Job())
-		a.schedule = append(a.schedule, e)
 	}
 	return a
-}
-
-func (a *App) addJob(j queue.Job) {
-	if err := a.jobs.Add(queue.KindOf(j), reflect.TypeOf(j)); err != nil {
-		panic("tj: " + err.Error())
-	}
 }
 
 func (a *App) Migrations(fsys fs.FS) *App {
@@ -222,7 +213,7 @@ func (i *Instance) Attach(ctx context.Context) context.Context {
 	ctx = core.WithPool(ctx, i.Pool)
 	ctx = core.WithDisk(ctx, i.Disk)
 	ctx = core.WithServices(ctx, i.Services)
-	ctx = core.WithJobs(ctx, i.app.jobs)
+	ctx = jobs.WithRegistry(ctx, i.app.jobs)
 	return core.WithLogger(ctx, i.Logger)
 }
 

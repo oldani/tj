@@ -1,4 +1,4 @@
-package queue
+package jobs
 
 import (
 	"errors"

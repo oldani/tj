@@ -14,152 +14,103 @@ import (
 	"golang.org/x/term"
 
 	"github.com/oldani/tj/internal/core"
-	"github.com/oldani/tj/pg"
-	"github.com/oldani/tj/queue"
+	"github.com/oldani/tj/internal/jobs"
 )
 
 func (a *App) queueCommands(open opener) []*cli.Command {
-	db := func(fn func(context.Context, *Instance, *cli.Command) error) cli.ActionFunc {
-		return withInstance(open, false, fn)
+	db := func(fn func(context.Context, *cli.Command) error) cli.ActionFunc {
+		return withInstance(open, false, func(ctx context.Context, _ *Instance, cmd *cli.Command) error { return fn(ctx, cmd) })
 	}
-	return []*cli.Command{
-		{
-			Name:  "queue",
-			Usage: "Run and manage background jobs",
-			Commands: []*cli.Command{
-				{
-					Name:  "work",
-					Usage: "Run queued jobs and the schedule until stopped",
-					Flags: []cli.Flag{
-						&cli.StringFlag{Name: "queue", Usage: "queues to work, highest priority first (default: QUEUES, or every queue)"},
-						&cli.IntFlag{Name: "concurrency", Usage: "jobs to run at once (default: WORKERS, or 1)"},
-						&cli.BoolFlag{Name: "stop-when-empty", Usage: "exit once no job is ready, without running the schedule"},
-					},
-					Action: withInstance(open, true, a.work),
+	return []*cli.Command{{
+		Name:  "queue",
+		Usage: "Run and manage background jobs",
+		Commands: []*cli.Command{
+			{
+				Name:  "work",
+				Usage: "Run queued jobs and the schedule until stopped",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "queues", Usage: "queues to work, highest priority first (default: QUEUES, or every queue)"},
+					&cli.IntFlag{Name: "workers", Usage: "jobs to run at once (default: WORKERS, or 1)"},
+					&cli.BoolFlag{Name: "once", Usage: "run the jobs that are ready, then exit, without the schedule"},
 				},
-				{
-					Name:  "failed",
-					Usage: "List failed jobs, newest first",
-					Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
-						return listFailed(ctx, cmd.Root().Writer)
-					}),
-				},
-				{
-					Name:      "retry",
-					Usage:     "Queue failed jobs again with fresh attempts",
-					ArgsUsage: "<id>... | all",
-					Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
-						return retryFailed(ctx, cmd)
-					}),
-				},
-				{
-					Name:      "forget",
-					Usage:     "Delete failed jobs",
-					ArgsUsage: "<id>...",
-					Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
-						ids, err := jobIDs(cmd.Args().Slice())
-						if err != nil {
-							return err
-						}
-						n, err := pg.Exec(ctx, `DELETE FROM failed_jobs WHERE id = ANY($1::uuid[])`, ids)
-						if err != nil {
-							return err
-						}
-						fmt.Fprintf(cmd.Root().ErrWriter, "deleted %d failed jobs\n", n)
-						return missing(n, len(ids))
-					}),
-				},
-				{
-					Name:  "flush",
-					Usage: "Delete failed jobs",
-					Flags: []cli.Flag{&cli.IntFlag{Name: "hours", Usage: "keep jobs that failed in the last N hours"}},
-					Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
-						n, err := pg.Exec(ctx, `DELETE FROM failed_jobs WHERE failed_at <= now() - $1::interval`,
-							time.Duration(cmd.Int("hours"))*time.Hour)
-						if err != nil {
-							return err
-						}
-						fmt.Fprintf(cmd.Root().ErrWriter, "deleted %d failed jobs\n", n)
-						return nil
-					}),
-				},
-				{
-					Name:      "clear",
-					Usage:     "Delete every job on a queue, including running ones",
-					ArgsUsage: "<queue>",
-					Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
-						if cmd.Args().Len() != 1 {
-							return UsageError("expected one <queue>")
-						}
-						n, err := pg.Exec(ctx, `DELETE FROM jobs WHERE queue = $1`, cmd.Args().First())
-						if err != nil {
-							return err
-						}
-						fmt.Fprintf(cmd.Root().ErrWriter, "deleted %d jobs from %s\n", n, cmd.Args().First())
-						return nil
-					}),
-				},
+				Action: withInstance(open, true, a.work),
 			},
-		},
-		{
-			Name:  "schedule",
-			Usage: "Inspect scheduled jobs",
-			Commands: []*cli.Command{{
-				Name:  "list",
+			{
+				Name:   "failed",
+				Usage:  "List failed jobs, newest first",
+				Action: db(listFailed),
+			},
+			{
+				Name:      "retry",
+				Usage:     "Queue failed jobs again with fresh attempts",
+				ArgsUsage: "<id>... | all",
+				Action:    db(retryFailed),
+			},
+			{
+				Name:      "forget",
+				Usage:     "Delete failed jobs by ID, by age or all of them",
+				ArgsUsage: "<id>...",
+				Flags: []cli.Flag{
+					&cli.DurationFlag{Name: "older-than", Usage: "delete jobs that failed at least this long ago, like 24h"},
+					&cli.BoolFlag{Name: "all", Usage: "delete every failed job"},
+				},
+				Action: db(forgetFailed),
+			},
+			{
+				Name:      "clear",
+				Usage:     "Delete the jobs waiting on a queue; running jobs finish",
+				ArgsUsage: "<queue>",
+				Action: db(func(ctx context.Context, cmd *cli.Command) error {
+					if cmd.Args().Len() != 1 {
+						return UsageError("expected one <queue>")
+					}
+					n, err := jobs.Clear(ctx, cmd.Args().First())
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(cmd.Root().ErrWriter, "deleted %d jobs from %s\n", n, cmd.Args().First())
+					return nil
+				}),
+			},
+			{
+				Name:  "schedule",
 				Usage: "List scheduled jobs with their next run",
-				Action: db(func(ctx context.Context, _ *Instance, cmd *cli.Command) error {
+				Action: db(func(ctx context.Context, cmd *cli.Command) error {
 					return a.listSchedule(ctx, cmd.Root().Writer)
 				}),
-			}},
+			},
 		},
-	}
+	}}
 }
 
 func (a *App) work(ctx context.Context, i *Instance, cmd *cli.Command) error {
 	s := i.Settings
-	w := queue.Worker{
-		Queues:        s.Queues,
-		Concurrency:   cmd.Int("concurrency"),
-		StopWhenEmpty: cmd.Bool("stop-when-empty"),
+	opts := jobs.WorkOptions{Queues: s.Queues, Workers: cmd.Int("workers")}
+	if cmd.IsSet("queues") {
+		opts.Queues = core.List(cmd.String("queues"))
 	}
-	if cmd.IsSet("queue") {
-		w.Queues = core.List(cmd.String("queue"))
-	}
-	if w.Concurrency <= 0 {
-		w.Concurrency = max(s.Workers, 1)
-	}
-	if !w.StopWhenEmpty {
-		w.Schedule = a.schedule
+	if opts.Workers <= 0 {
+		opts.Workers = max(s.Workers, 1)
 	}
 	if s.Mode == ModeServe && !term.IsTerminal(int(os.Stderr.Fd())) {
 		ctx = core.WithLogger(ctx, newLogger(ModeServe, s.LogLevel))
 	}
-	if !w.StopWhenEmpty {
-		core.Logger(ctx).Info("working", "jobs", w.Concurrency, "queues", queuesLabel(w.Queues),
-			"schedules", len(w.Schedule), "version", version)
+	if cmd.Bool("once") {
+		return jobs.WorkOnce(ctx, opts)
 	}
-	return queue.Work(ctx, w)
+	core.Logger(ctx).Info("working", "workers", opts.Workers, "queues", queuesLabel(opts.Queues),
+		"schedules", len(a.jobs.Schedule()), "version", version)
+	return jobs.Work(ctx, opts)
 }
 
-type failedJob struct {
-	ID       uuid.UUID
-	Queue    string
-	Kind     string
-	Attempts int
-	Error    string
-	FailedAt time.Time
-}
-
-func listFailed(ctx context.Context, out io.Writer) error {
-	jobs, err := pg.Select[failedJob](ctx, `SELECT id, queue, kind, attempts, error, failed_at
-		FROM failed_jobs ORDER BY failed_at DESC, id DESC`)
-	if err != nil {
-		return err
-	}
-	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+func listFailed(ctx context.Context, cmd *cli.Command) error {
+	w := tabwriter.NewWriter(cmd.Root().Writer, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "ID\tJOB\tQUEUE\tATTEMPTS\tFAILED AT\tERROR")
-	for _, j := range jobs {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", j.ID, j.Kind, j.Queue, j.Attempts,
+	for j, err := range jobs.Failed(ctx) {
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\n", j.ID, j.Job, j.Queue, j.Attempts,
 			j.FailedAt.Local().Format(time.DateTime), firstLine(j.Error, 80))
 	}
 	return w.Flush()
@@ -168,7 +119,7 @@ func listFailed(ctx context.Context, out io.Writer) error {
 func retryFailed(ctx context.Context, cmd *cli.Command) error {
 	args := cmd.Args().Slice()
 	if len(args) == 1 && args[0] == "all" {
-		n, err := queue.RetryAll(ctx)
+		n, err := jobs.RetryAll(ctx)
 		if err == nil {
 			fmt.Fprintf(cmd.Root().ErrWriter, "queued %d jobs again\n", n)
 		}
@@ -178,12 +129,45 @@ func retryFailed(ctx context.Context, cmd *cli.Command) error {
 	if err != nil {
 		return err
 	}
-	n, err := queue.Retry(ctx, ids...)
+	n, err := jobs.Retry(ctx, ids...)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.Root().ErrWriter, "queued %d jobs again\n", n)
 	return missing(n, len(ids))
+}
+
+func forgetFailed(ctx context.Context, cmd *cli.Command) error {
+	args := cmd.Args().Slice()
+	modes := 0
+	for _, set := range []bool{len(args) > 0, cmd.IsSet("older-than"), cmd.Bool("all")} {
+		if set {
+			modes++
+		}
+	}
+	if modes != 1 {
+		return UsageError("expected <id>..., --older-than or --all")
+	}
+	var n int64
+	var err error
+	switch {
+	case cmd.IsSet("older-than"):
+		n, err = jobs.ForgetOlder(ctx, cmd.Duration("older-than"))
+	case cmd.Bool("all"):
+		n, err = jobs.ForgetOlder(ctx, 0)
+	default:
+		var ids []uuid.UUID
+		if ids, err = jobIDs(args); err != nil {
+			return err
+		}
+		if n, err = jobs.Forget(ctx, ids...); err == nil {
+			err = missing(n, len(ids))
+		}
+	}
+	if n > 0 || err == nil {
+		fmt.Fprintf(cmd.Root().ErrWriter, "deleted %d failed jobs\n", n)
+	}
+	return err
 }
 
 func jobIDs(args []string) ([]uuid.UUID, error) {
@@ -216,38 +200,19 @@ func firstLine(s string, n int) string {
 	return s
 }
 
-type scheduleRow struct {
-	Name      string
-	LastRunAt *time.Time
-	CreatedAt time.Time
-}
-
 func (a *App) listSchedule(ctx context.Context, out io.Writer) error {
-	rows, err := pg.Select[scheduleRow](ctx, `SELECT name, last_run_at, created_at FROM job_schedules`)
+	runs, err := jobs.NextRuns(ctx, a.jobs.Schedule())
 	if err != nil {
 		return err
 	}
-	known := map[string]scheduleRow{}
-	for _, r := range rows {
-		known[r.Name] = r
-	}
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "NEXT RUN\tLAST RUN\tSCHEDULE")
-	now := time.Now()
-	for _, e := range a.schedule {
-		from, lastRun := now, "never"
-		if r, ok := known[e.Key()]; ok {
-			from = r.CreatedAt
-			if r.LastRunAt != nil {
-				from = *r.LastRunAt
-				lastRun = from.Local().Format(time.DateTime)
-			}
+	for _, r := range runs {
+		last := "never"
+		if !r.Last.IsZero() {
+			last = r.Last.Local().Format(time.DateTime)
 		}
-		next := e.Next(from)
-		if next.Before(now) {
-			next = now
-		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", next.Local().Format(time.DateTime), lastRun, strings.TrimSpace(e.String()+" "+e.Args()))
+		fmt.Fprintf(w, "%s\t%s\t%s\n", r.Next.Local().Format(time.DateTime), last, r.Schedule)
 	}
 	return w.Flush()
 }

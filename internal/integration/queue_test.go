@@ -12,92 +12,69 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/oldani/tj"
+	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/queue"
 	"github.com/oldani/tj/tjtest"
 )
 
-var testJobs = []queue.Job{record{}, flaky{}, doomed{}, panicky{}, waiting{}, slow{}, blocking{}, &pointerJob{}, renamed{}, parent{}}
+var testJobs = []queue.Definition{record, flaky, doomed, panicky, waiting, slow, blocking, pointer, parent}
 
-var testSchedule = []*queue.Periodic{queue.Cron("0 3 * * *", tick{}), queue.Every(time.Hour, record{Name: "hourly"})}
+var testSchedule = []*queue.Periodic{tick.Cron("0 3 * * *", struct{}{}), record.Every(time.Hour, named{Name: "hourly"})}
 
 func note(ctx context.Context, name string) error {
 	_, err := pg.Exec(ctx, `INSERT INTO events (name) VALUES ($1)`, name)
 	return err
 }
 
-type record struct{ Name string }
-
-func (j record) Handle(ctx context.Context) error { return note(ctx, j.Name) }
-
-type flaky struct{ Name string }
-
-func (flaky) Options() queue.Options { return queue.Options{Tries: 3} }
-
-func (j flaky) Handle(ctx context.Context) error {
-	if a, _ := queue.AttemptOf(ctx); a.Number < 3 {
-		return errors.New("not yet")
-	}
-	return note(ctx, j.Name)
-}
+type named struct{ Name string }
 
 var errDoomed = errors.New("doomed")
 
-type doomed struct{ Name string }
+var (
+	record = queue.Define("record", func(ctx context.Context, a named) error { return note(ctx, a.Name) })
 
-func (doomed) Options() queue.Options { return queue.Options{Tries: 2, Queue: "doom"} }
+	flaky = queue.Define("flaky", func(ctx context.Context, a named) error {
+		if at, _ := queue.AttemptOf(ctx); at.Number < 3 {
+			return errors.New("not yet")
+		}
+		return note(ctx, a.Name)
+	}, queue.Options{Tries: 3})
 
-func (doomed) Handle(context.Context) error { return errDoomed }
+	doomed = queue.Define("doomed", func(context.Context, named) error { return errDoomed },
+		queue.Options{Tries: 2, Queue: "doom"}).
+		OnFail(func(ctx context.Context, a named, err error) error {
+			at, _ := queue.AttemptOf(ctx)
+			return note(ctx, fmt.Sprintf("%s failed after %d: %v", a.Name, at.Number, err))
+		})
 
-func (j doomed) Failed(ctx context.Context, err error) error {
-	return note(ctx, j.Name+" failed: "+err.Error())
-}
+	panicky = queue.Define("panicky", func(context.Context, struct{}) error { panic("kaboom") })
 
-type panicky struct{}
+	waiting = queue.Define("waiting", func(context.Context, struct{}) error { return queue.Release(time.Hour) })
 
-func (panicky) Handle(context.Context) error { panic("kaboom") }
+	slow = queue.Define("slow", func(ctx context.Context, _ struct{}) error {
+		<-ctx.Done()
+		return ctx.Err()
+	}, queue.Options{Timeout: 50 * time.Millisecond})
 
-type waiting struct{}
+	blocking = queue.Define("blocking", func(ctx context.Context, _ struct{}) error {
+		queue.Log(ctx).Info("blocking")
+		_ = note(context.WithoutCancel(ctx), "started")
+		<-ctx.Done()
+		return ctx.Err()
+	})
 
-func (waiting) Handle(context.Context) error { return queue.Release(time.Hour) }
+	pointer = queue.Define("pointer", func(ctx context.Context, a *named) error { return note(ctx, "pointer "+a.Name) })
 
-type slow struct{}
+	parent = queue.Define("parent", func(ctx context.Context, a struct{ N int }) error {
+		_, err := record.Dispatch(ctx, named{Name: fmt.Sprint("child ", a.N)})
+		return err
+	})
 
-func (slow) Options() queue.Options { return queue.Options{Timeout: 50 * time.Millisecond} }
+	tick = queue.Define("tick", func(ctx context.Context, _ struct{}) error { return note(ctx, "tick") })
 
-func (slow) Handle(ctx context.Context) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-type blocking struct{}
-
-func (blocking) Handle(ctx context.Context) error {
-	_ = note(context.WithoutCancel(ctx), "started")
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-type pointerJob struct{ Name string }
-
-func (j *pointerJob) Handle(ctx context.Context) error { return note(ctx, "pointer "+j.Name) }
-
-type renamed struct{}
-
-func (renamed) Kind() string { return "jobs.renamed" }
-
-func (renamed) Handle(ctx context.Context) error { return note(ctx, "renamed") }
-
-type parent struct{ N int }
-
-func (j parent) Handle(ctx context.Context) error {
-	_, err := queue.Dispatch(ctx, record{Name: fmt.Sprint("child ", j.N)})
-	return err
-}
-
-type tick struct{}
-
-func (tick) Handle(ctx context.Context) error { return note(ctx, "tick") }
+	unregistered = queue.Define("unregistered", func(context.Context, struct{}) error { return nil })
+)
 
 func newQueueTest(t *testing.T, configure ...func(*tj.Settings)) *tjtest.T {
 	t.Helper()
@@ -118,9 +95,9 @@ func assertEvents(tt *tjtest.T, want ...string) {
 	}
 }
 
-func dispatch(tt *tjtest.T, job queue.Job, opts ...queue.Option) uuid.UUID {
+func dispatch[A any](tt *tjtest.T, job *queue.Job[A], args A, opts ...queue.DispatchOption) uuid.UUID {
 	tt.Helper()
-	id, err := queue.Dispatch(tt.Ctx, job, opts...)
+	id, err := job.Dispatch(tt.Ctx, args, opts...)
 	if err != nil {
 		tt.Fatalf("dispatch: %v", err)
 	}
@@ -130,20 +107,19 @@ func dispatch(tt *tjtest.T, job queue.Job, opts ...queue.Option) uuid.UUID {
 func TestJobsRunInOrder(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	dispatch(tt, record{Name: "a"})
-	dispatch(tt, &pointerJob{Name: "b"})
-	dispatch(tt, renamed{})
-	dispatch(tt, record{Name: "later"}, queue.Delay(time.Hour))
+	dispatch(tt, record, named{Name: "a"})
+	dispatch(tt, pointer, &named{Name: "b"})
+	dispatch(tt, record, named{Name: "later"}, queue.Delay(time.Hour))
 
-	tt.AssertQueued[record](func(j record) bool { return j.Name == "later" })
-	tt.AssertNotQueued[record](func(j record) bool { return j.Name == "nope" })
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs WHERE kind = 'jobs.renamed'`); n != 1 {
-		t.Fatalf("%d jobs.renamed rows", n)
+	tt.AssertQueued(record, func(a named) bool { return a.Name == "later" })
+	tt.AssertNotQueued(record, func(a named) bool { return a.Name == "nope" })
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs WHERE job = 'record'`); n != 2 {
+		t.Fatalf("%d record rows", n)
 	}
 
 	tt.RunJobs().AssertNothingReported()
-	assertEvents(tt, "a", "pointer b", "renamed")
-	if q := tt.Queued[record](); len(q) != 1 || q[0].Name != "later" {
+	assertEvents(tt, "a", "pointer b")
+	if q := tt.Queued(record); len(q) != 1 || q[0].Name != "later" {
 		t.Fatalf("queued = %+v, want only the delayed job", q)
 	}
 }
@@ -153,7 +129,7 @@ func TestDispatchJoinsTheTransaction(t *testing.T) {
 	tt := newQueueTest(t)
 	errRollback := errors.New("rollback")
 	err := pg.Tx(tt.Ctx, func(ctx context.Context) error {
-		if _, err := queue.Dispatch(ctx, record{Name: "rolled back"}); err != nil {
+		if _, err := record.Dispatch(ctx, named{Name: "rolled back"}); err != nil {
 			return err
 		}
 		return errRollback
@@ -161,32 +137,32 @@ func TestDispatchJoinsTheTransaction(t *testing.T) {
 	if !errors.Is(err, errRollback) {
 		t.Fatal(err)
 	}
-	tt.AssertNotQueued[record]()
+	tt.AssertNotQueued(record)
 
-	if _, err := queue.Dispatch(tt.Ctx, unregistered{}); err == nil || !strings.Contains(err.Error(), "not registered") {
+	if _, err := unregistered.Dispatch(tt.Ctx, struct{}{}); err == nil || !strings.Contains(err.Error(), "not registered") {
 		t.Fatalf("dispatching an unregistered job: %v", err)
 	}
 	for _, name := range []string{"", strings.Repeat("q", 8100)} {
-		if _, err := queue.Dispatch(tt.Ctx, record{Name: "bad queue"}, queue.On(name)); err == nil {
+		if _, err := record.Dispatch(tt.Ctx, named{Name: "bad queue"}, queue.On(name)); err == nil {
 			t.Fatalf("dispatching to a %d-byte queue name succeeded", len(name))
 		}
 	}
-	tt.AssertNotQueued[record]()
+	tt.AssertNotQueued(record)
 }
 
 func TestOneShotWorkerRunsChildJobs(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
 	for n := range 40 {
-		dispatch(tt, parent{N: n})
+		dispatch(tt, parent, struct{ N int }{N: n})
 	}
-	if err := queue.Work(tt.Ctx, queue.Worker{Concurrency: 8, StopWhenEmpty: true}); err != nil {
+	if err := jobs.WorkOnce(tt.Ctx, jobs.WorkOptions{Workers: 8}); err != nil {
 		t.Fatal(err)
 	}
 	if got := len(events(tt)); got != 40 {
 		t.Fatalf("%d children ran, want 40", got)
 	}
-	tt.AssertNotQueued[record]()
+	tt.AssertNotQueued(record)
 }
 
 func TestOneShotWorkerReportsClaimErrors(t *testing.T) {
@@ -194,21 +170,17 @@ func TestOneShotWorkerReportsClaimErrors(t *testing.T) {
 	tt := newQueueTest(t)
 	tt.Exec(`DROP TABLE jobs`)
 	start := time.Now()
-	tt.Command("queue", "work", "--stop-when-empty").AssertExitCode(1)
+	tt.Command("queue", "work", "--once").AssertExitCode(1)
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the worker took %s to give up", took)
 	}
 	tt.AssertReportedWhere(func(err error) bool { return strings.Contains(err.Error(), "queue: claim jobs") })
 }
 
-type unregistered struct{}
-
-func (unregistered) Handle(context.Context) error { return nil }
-
 func TestRetriesThenSucceeds(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	dispatch(tt, flaky{Name: "third time"})
+	dispatch(tt, flaky, named{Name: "third time"})
 	tt.RunJobs().AssertNothingReported()
 	assertEvents(tt, "third time")
 }
@@ -216,13 +188,13 @@ func TestRetriesThenSucceeds(t *testing.T) {
 func TestFailedJobs(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	id := dispatch(tt, doomed{Name: "d"})
-	dispatch(tt, panicky{})
+	id := dispatch(tt, doomed, named{Name: "d"})
+	dispatch(tt, panicky, struct{}{})
 	tt.RunJobs()
 
 	tt.AssertReported(errDoomed)
 	tt.AssertReportedWhere(func(err *queue.PanicError) bool { return err.Value == "kaboom" && err.Stack != "" })
-	assertEvents(tt, "d failed: doomed")
+	assertEvents(tt, "d failed after 2: doomed")
 	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs`); n != 0 {
 		t.Fatalf("%d jobs left", n)
 	}
@@ -242,17 +214,42 @@ func TestFailedJobs(t *testing.T) {
 	tt.Command("queue", "retry", "nope").AssertExitCode(2)
 	tt.Command("queue", "clear", "doom").AssertSuccessful().AssertErrorOutputContains("deleted 1 jobs from doom")
 
-	tt.Command("queue", "flush", "--hours", "1").AssertSuccessful().AssertErrorOutputContains("deleted 0 failed jobs")
+	for _, args := range [][]string{{}, {"--all", id.String()}, {"--all", "--older-than", "1h"}} {
+		tt.Command(append([]string{"queue", "forget"}, args...)...).AssertExitCode(2)
+	}
+	tt.Command("queue", "forget", "--older-than", "1h").AssertSuccessful().AssertErrorOutputContains("deleted 0 failed jobs")
 	tt.Command("queue", "retry", "all").AssertSuccessful().AssertErrorOutputContains("queued 1 jobs again")
 	tt.RunJobs()
-	tt.Command("queue", "flush").AssertSuccessful().AssertErrorOutputContains("deleted 1 failed jobs")
+	failed := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM failed_jobs`)
+	if len(failed) != 1 {
+		t.Fatalf("%d failed jobs, want the panicky one", len(failed))
+	}
+	tt.Command("queue", "forget", failed[0].String(), uuid.NewString()).AssertFailed().AssertErrorOutputContains("deleted 1 failed jobs")
+	dispatch(tt, panicky, struct{}{})
+	tt.RunJobs()
+	tt.Command("queue", "forget", "--all").AssertSuccessful().AssertErrorOutputContains("deleted 1 failed jobs")
+}
+
+func TestClearLeavesRunningJobs(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	running := dispatch(tt, record, named{Name: "running"}, queue.On("busy"))
+	abandoned := dispatch(tt, record, named{Name: "abandoned"}, queue.On("busy"))
+	dispatch(tt, record, named{Name: "waiting"}, queue.On("busy"))
+	tt.Exec(`UPDATE jobs SET lease = gen_random_uuid(), run_at = now() + interval '1 minute' WHERE id = $1`, running)
+	tt.Exec(`UPDATE jobs SET lease = gen_random_uuid(), run_at = now() - interval '1 minute' WHERE id = $1`, abandoned)
+
+	tt.Command("queue", "clear", "busy").AssertSuccessful().AssertErrorOutputContains("deleted 2 jobs from busy")
+	if ids := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM jobs`); len(ids) != 1 || ids[0] != running {
+		t.Fatalf("jobs left = %v, want only the running one", ids)
+	}
 }
 
 func TestReleaseAndTimeout(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	id := dispatch(tt, waiting{})
-	dispatch(tt, slow{})
+	id := dispatch(tt, waiting, struct{}{})
+	dispatch(tt, slow, struct{}{})
 	tt.RunJobs()
 
 	if got := tjtest.Get[int](tt, `SELECT attempts FROM jobs WHERE id = $1 AND run_at > now() + interval '59 minutes'`, id); got != 0 {
@@ -264,7 +261,7 @@ func TestReleaseAndTimeout(t *testing.T) {
 func TestAbandonedJobsFail(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	id := dispatch(tt, record{Name: "crashed"})
+	id := dispatch(tt, record, named{Name: "crashed"})
 	tt.Exec(`UPDATE jobs SET attempts = 1 WHERE id = $1`, id)
 	tt.RunJobs()
 	tt.AssertReported(queue.ErrAbandoned)
@@ -274,12 +271,12 @@ func TestAbandonedJobsFail(t *testing.T) {
 func TestQueuePriority(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	dispatch(tt, record{Name: "default"})
-	dispatch(tt, record{Name: "low"}, queue.On("low"))
-	dispatch(tt, record{Name: "high"}, queue.On("high"))
-	tt.Command("queue", "work", "--queue", "high,default", "--stop-when-empty").AssertSuccessful()
+	dispatch(tt, record, named{Name: "default"})
+	dispatch(tt, record, named{Name: "low"}, queue.On("low"))
+	dispatch(tt, record, named{Name: "high"}, queue.On("high"))
+	tt.Command("queue", "work", "--queues", "high,default", "--once").AssertSuccessful()
 	assertEvents(tt, "high", "default")
-	tt.AssertQueued[record](func(j record) bool { return j.Name == "low" })
+	tt.AssertQueued(record, func(a named) bool { return a.Name == "low" })
 }
 
 func TestWorkerWakesOnDispatch(t *testing.T) {
@@ -287,12 +284,12 @@ func TestWorkerWakesOnDispatch(t *testing.T) {
 	tt := newQueueTest(t)
 	ctx, cancel := context.WithCancel(tt.Ctx)
 	var wg sync.WaitGroup
-	wg.Go(func() { _ = queue.Work(ctx, queue.Worker{}) })
+	wg.Go(func() { _ = jobs.Work(ctx, jobs.WorkOptions{}) })
 	defer func() { cancel(); wg.Wait() }()
 
 	time.Sleep(300 * time.Millisecond)
 	start := time.Now()
-	dispatch(tt, record{Name: "fast"})
+	dispatch(tt, record, named{Name: "fast"})
 	for len(events(tt)) == 0 {
 		if time.Since(start) > 1500*time.Millisecond {
 			t.Fatal("the worker did not wake for the new job before its next poll")
@@ -304,10 +301,10 @@ func TestWorkerWakesOnDispatch(t *testing.T) {
 func TestShutdownReleasesRunningJobs(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t, func(s *tj.Settings) { s.ShutdownTimeout = 100 * time.Millisecond })
-	id := dispatch(tt, blocking{})
+	id := dispatch(tt, blocking, struct{}{})
 	ctx, cancel := context.WithCancel(tt.Ctx)
 	done := make(chan error, 1)
-	go func() { done <- queue.Work(ctx, queue.Worker{}) }()
+	go func() { done <- jobs.Work(ctx, jobs.WorkOptions{}) }()
 	for len(events(tt)) == 0 {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -329,12 +326,15 @@ func TestShutdownReleasesRunningJobs(t *testing.T) {
 func TestScheduleQueuesEachRunOnce(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	every := []*queue.Periodic{queue.Every(time.Second, tick{})}
-	ctx, cancel := context.WithTimeout(tt.Ctx, 2500*time.Millisecond)
+	reg := jobs.NewRegistry()
+	if err := reg.AddSchedule(tick.Every(time.Second, struct{}{})); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(jobs.WithRegistry(tt.Ctx, reg), 2500*time.Millisecond)
 	defer cancel()
 	var wg sync.WaitGroup
 	for range 3 {
-		wg.Go(func() { _ = queue.Work(ctx, queue.Worker{Schedule: every}) })
+		wg.Go(func() { _ = jobs.Work(ctx, jobs.WorkOptions{}) })
 	}
 	wg.Wait()
 
@@ -351,7 +351,7 @@ func TestScheduleQueuesEachRunOnce(t *testing.T) {
 func TestScheduleList(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	tt.Command("schedule", "list").AssertSuccessful().
+	tt.Command("queue", "schedule").AssertSuccessful().
 		AssertOutputContains("never").
 		AssertOutputContains("tick 0 3 * * *").
 		AssertOutputContains(`record every 1h0m0s {"Name":"hourly"}`)
