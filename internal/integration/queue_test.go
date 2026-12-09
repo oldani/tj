@@ -122,7 +122,7 @@ func TestJobsRunInOrder(t *testing.T) {
 
 	tt.AssertQueued(record, func(a named) bool { return a.Name == "later" })
 	tt.AssertNotQueued(record, func(a named) bool { return a.Name == "nope" })
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs WHERE job = 'record'`); n != 2 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_jobs WHERE job = 'record'`); n != 2 {
 		t.Fatalf("%d record rows", n)
 	}
 
@@ -177,7 +177,7 @@ func TestOneShotWorkerRunsChildJobs(t *testing.T) {
 func TestOneShotWorkerReportsClaimErrors(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
-	tt.Exec(`DROP TABLE jobs`)
+	tt.Exec(`DROP TABLE tj_jobs`)
 	start := time.Now()
 	tt.Command("queue", "work", "--once").AssertExitCode(1)
 	if took := time.Since(start); took > 2*time.Second {
@@ -214,10 +214,10 @@ func TestFailedJobs(t *testing.T) {
 	tt.AssertReported(errDoomed)
 	tt.AssertReportedWhere(func(err *queue.PanicError) bool { return err.Value == "kaboom" && err.Stack != "" })
 	assertEvents(tt, "d failed after 2: doomed")
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs`); n != 0 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_jobs`); n != 0 {
 		t.Fatalf("%d jobs left", n)
 	}
-	if got := tjtest.Get[int](tt, `SELECT attempts FROM failed_jobs WHERE id = $1`, id); got != 2 {
+	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_failed_jobs WHERE id = $1`, id); got != 2 {
 		t.Fatalf("attempts = %d, want 2", got)
 	}
 
@@ -226,7 +226,7 @@ func TestFailedJobs(t *testing.T) {
 		AssertOutputContains("doom").
 		AssertOutputContains("panic: kaboom")
 	tt.Command("queue", "retry", id.String()).AssertSuccessful().AssertErrorOutputContains("queued 1 jobs again")
-	if got := tjtest.Get[int](tt, `SELECT attempts FROM jobs WHERE id = $1`, id); got != 0 {
+	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_jobs WHERE id = $1`, id); got != 0 {
 		t.Fatalf("retried attempts = %d, want 0", got)
 	}
 	tt.Command("queue", "retry", id.String()).AssertFailed()
@@ -237,16 +237,16 @@ func TestFailedJobs(t *testing.T) {
 		tt.Command(append([]string{"queue", "forget"}, args...)...).AssertExitCode(2)
 	}
 	tt.Command("queue", "forget", "--older-than", "1h").AssertSuccessful().AssertErrorOutputContains("deleted 0 failed jobs")
-	before := tjtest.Get[int](tt, `SELECT count(*) FROM failed_jobs`)
+	before := tjtest.Get[int](tt, `SELECT count(*) FROM tj_failed_jobs`)
 	for _, age := range []string{"--older-than=-1h", "--older-than=0s"} {
 		tt.Command("queue", "forget", age).AssertExitCode(2)
 	}
-	if after := tjtest.Get[int](tt, `SELECT count(*) FROM failed_jobs`); before == 0 || after != before {
+	if after := tjtest.Get[int](tt, `SELECT count(*) FROM tj_failed_jobs`); before == 0 || after != before {
 		t.Fatalf("failed jobs %d → %d after rejected --older-than", before, after)
 	}
 	tt.Command("queue", "retry", "all").AssertSuccessful().AssertErrorOutputContains("queued 1 jobs again")
 	tt.RunJobs()
-	failed := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM failed_jobs`)
+	failed := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM tj_failed_jobs`)
 	if len(failed) != 1 {
 		t.Fatalf("%d failed jobs, want the panicky one", len(failed))
 	}
@@ -262,11 +262,11 @@ func TestClearLeavesRunningJobs(t *testing.T) {
 	running := dispatch(tt, record, named{Name: "running"}, queue.On("busy"))
 	abandoned := dispatch(tt, record, named{Name: "abandoned"}, queue.On("busy"))
 	dispatch(tt, record, named{Name: "waiting"}, queue.On("busy"))
-	tt.Exec(`UPDATE jobs SET lease = gen_random_uuid(), run_at = now() + interval '1 minute' WHERE id = $1`, running)
-	tt.Exec(`UPDATE jobs SET lease = gen_random_uuid(), run_at = now() - interval '1 minute' WHERE id = $1`, abandoned)
+	tt.Exec(`UPDATE tj_jobs SET lease = gen_random_uuid(), run_at = now() + interval '1 minute' WHERE id = $1`, running)
+	tt.Exec(`UPDATE tj_jobs SET lease = gen_random_uuid(), run_at = now() - interval '1 minute' WHERE id = $1`, abandoned)
 
 	tt.Command("queue", "clear", "busy").AssertSuccessful().AssertErrorOutputContains("deleted 2 jobs from busy")
-	if ids := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM jobs`); len(ids) != 1 || ids[0] != running {
+	if ids := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM tj_jobs`); len(ids) != 1 || ids[0] != running {
 		t.Fatalf("jobs left = %v, want only the running one", ids)
 	}
 }
@@ -278,7 +278,7 @@ func TestReleaseAndTimeout(t *testing.T) {
 	dispatch(tt, slow, struct{}{})
 	tt.RunJobs()
 
-	if got := tjtest.Get[int](tt, `SELECT attempts FROM jobs WHERE id = $1 AND run_at > now() + interval '59 minutes'`, id); got != 0 {
+	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_jobs WHERE id = $1 AND run_at > now() + interval '59 minutes'`, id); got != 0 {
 		t.Fatalf("released job attempts = %d, want 0", got)
 	}
 	tt.AssertReportedWhere(func(err *queue.TimeoutError) bool { return err.Timeout == 50*time.Millisecond })
@@ -288,7 +288,7 @@ func TestAbandonedJobsFail(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
 	id := dispatch(tt, record, named{Name: "crashed"})
-	tt.Exec(`UPDATE jobs SET attempts = 1 WHERE id = $1`, id)
+	tt.Exec(`UPDATE tj_jobs SET attempts = 1 WHERE id = $1`, id)
 	tt.RunJobs()
 	tt.AssertReported(queue.ErrAbandoned)
 	assertEvents(tt)
@@ -343,7 +343,7 @@ func TestShutdownReleasesRunningJobs(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the worker did not stop")
 	}
-	if got := tjtest.Get[int](tt, `SELECT attempts FROM jobs WHERE id = $1 AND run_at <= now()`, id); got != 0 {
+	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_jobs WHERE id = $1 AND run_at <= now()`, id); got != 0 {
 		t.Fatalf("attempts = %d, want the interrupted attempt given back", got)
 	}
 	tt.AssertNothingReported()
@@ -368,8 +368,8 @@ func TestScheduleQueuesEachRunOnce(t *testing.T) {
 	if ticks < 1 || ticks > 3 {
 		t.Fatalf("%d ticks in 2.5s from three workers, want 1-3", ticks)
 	}
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM job_schedules WHERE name = 'tick every 1s' AND last_run_at IS NOT NULL`); n != 1 {
-		t.Fatalf("job_schedules rows = %d", n)
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_job_schedules WHERE name = 'tick every 1s' AND last_run_at IS NOT NULL`); n != 1 {
+		t.Fatalf("tj_job_schedules rows = %d", n)
 	}
 	tt.AssertNothingReported()
 }

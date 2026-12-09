@@ -235,7 +235,7 @@ func TestCommandExitCodes(t *testing.T) {
 		{args: []string{"needs"}, code: 2, stderr: "Incorrect usage: an email is required\nRun 'tj.test needs --help' for usage.\n"},
 		{args: []string{"wait"}, ctx: cancelled, code: 130},
 		{args: []string{"boom"}, ctx: cancelled, code: 1, log: "msg=\"command failed\" command=\"tj.test boom\" err=boom\n"},
-		{args: []string{"migrate", "status"}, code: 1, log: "msg=\"command failed\" command=\"tj.test migrate status\" err=\"no migrations registered"},
+		{args: []string{"migrate", "down"}, code: 0, stderr: "nothing to roll back\n"},
 		{args: []string{"flags", "--nope"}, code: 2, stderr: "Incorrect usage: flag provided but not defined: -nope\n"},
 		{args: []string{"flags"}, code: 2, stderr: "Incorrect usage: Required flag \"days\" not set\n"},
 		{args: []string{"migrate", "create"}, code: 2, stderr: "Incorrect usage: a migration name is required\nRun 'tj.test migrate create --help' for usage.\n"},

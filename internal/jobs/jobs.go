@@ -165,7 +165,7 @@ func Dispatch(ctx context.Context, d Definition, on *string, payload []byte, del
 func insert(ctx context.Context, name, queue string, payload []byte, delay time.Duration) (uuid.UUID, error) {
 	var id uuid.UUID
 	err := core.DB(ctx).QueryRow(ctx, `WITH j AS (
-			INSERT INTO jobs (queue, job, payload, run_at) VALUES ($1, $2, $3, now() + $4::interval)
+			INSERT INTO tj_jobs (queue, job, payload, run_at) VALUES ($1, $2, $3, now() + $4::interval)
 			RETURNING id, queue, run_at)
 		SELECT id, CASE WHEN run_at <= now() THEN pg_notify($5, queue) END FROM j`,
 		queue, name, payload, max(delay, 0), notifyChannel).Scan(&id, nil)

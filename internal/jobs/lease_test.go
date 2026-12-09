@@ -40,7 +40,6 @@ func TestMain(m *testing.M) {
 	}
 	tjtest.Main(m, func() *tj.App {
 		return tj.New(func(tj.Mode) settings { return settings{tj.Defaults()} }).
-			Migrations(os.DirFS("../../cmd/tj/template/db/migrations")).
 			Jobs(failing, releasing, gated, child)
 	})
 }
@@ -80,7 +79,7 @@ func TestLateHeartbeatLeavesASettledRetryAlone(t *testing.T) {
 	if kept := renew(tt, w, c.Lease); len(kept) != 0 {
 		t.Fatalf("a heartbeat after settlement renewed %v", kept)
 	}
-	if !tjtest.Get[bool](tt, `SELECT lease IS NULL AND run_at > now() + interval '9 minutes' FROM jobs WHERE id = $1`, id) {
+	if !tjtest.Get[bool](tt, `SELECT lease IS NULL AND run_at > now() + interval '9 minutes' FROM tj_jobs WHERE id = $1`, id) {
 		t.Fatal("the retry lost its backoff or kept its lease")
 	}
 }
@@ -132,7 +131,7 @@ func TestOneShotWorkerWaitsForChildrenOfRunningJobs(t *testing.T) {
 	if err := jobs.WorkOnce(tt.Ctx, jobs.WorkOptions{Workers: 2}); err != nil {
 		t.Fatal(err)
 	}
-	if n := tjtest.Get[int](tt, `SELECT count(*) FROM jobs`); n != 0 {
+	if n := tjtest.Get[int](tt, `SELECT count(*) FROM tj_jobs`); n != 0 {
 		t.Fatalf("%d jobs left; the worker stopped before running the child", n)
 	}
 }

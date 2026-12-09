@@ -84,6 +84,9 @@ func (a *App) queueCommands(open opener) []*cli.Command {
 }
 
 func (a *App) work(ctx context.Context, i *Instance, cmd *cli.Command) error {
+	if err := i.checkOwnTables(ctx); err != nil {
+		return err
+	}
 	s := i.Settings
 	opts := jobs.WorkOptions{Queues: s.Queues, Workers: cmd.Int("workers")}
 	if cmd.IsSet("queues") {

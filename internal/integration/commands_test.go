@@ -62,5 +62,25 @@ func TestCommandUsesTheTestDatabase(t *testing.T) {
 	tt.AssertReportedWhere(func(err *pgconn.PgError) bool { return err.Code == "23505" })
 	tt.Command("boom").AssertExitCode(1)
 	tt.AssertReportedWhere(func(err error) bool { return strings.HasPrefix(err.Error(), "panic: kaboom") })
-	tt.Command("migrate", "status").AssertSuccessful().AssertOutputContains("00001_init.sql")
+	tt.Command("migrate", "status").AssertSuccessful().AssertOutputContains("tj/00001_init.sql").AssertOutputContains("\n00001_init.sql")
+}
+
+func TestMigrateLeavesTJTables(t *testing.T) {
+	tt := tjtest.New(t)
+	tt.Command("migrate", "down").AssertSuccessful().AssertErrorOutputContains("rolled back 00001_init.sql")
+	tt.Command("migrate", "down").AssertSuccessful().AssertErrorOutputContains("nothing to roll back")
+	if !tjtest.Get[bool](tt, `SELECT to_regclass('tj_jobs') IS NOT NULL AND to_regclass('users') IS NULL`) {
+		t.Fatal("migrate down should roll back the app's tables and keep tj's")
+	}
+	tt.Command("migrate", "up").AssertSuccessful().
+		AssertErrorOutputContains("applied 00001_init.sql").
+		AssertErrorOutputMissing("tj/")
+}
+
+func TestStaleTJTablesStopWorkers(t *testing.T) {
+	tt := tjtest.New(t)
+	tt.Command("queue", "work", "--once").AssertSuccessful()
+	tt.Exec(`DROP TABLE tj_db_version`)
+	tt.Command("queue", "work", "--once").AssertFailed()
+	tt.AssertReportedWhere(func(err error) bool { return strings.Contains(err.Error(), "migrate up") })
 }

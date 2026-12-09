@@ -21,7 +21,7 @@ func (t *T) Queued[A any](job *queue.Job[A]) []A {
 	if !jobs.RegistryOf(t.Ctx).Has(job) {
 		t.Fatalf("tjtest: %s is not registered with app.Jobs", job.Name())
 	}
-	payloads, err := pg.Select[[]byte](t.Ctx, `SELECT payload FROM jobs WHERE job = $1 ORDER BY run_at, id`, job.Name())
+	payloads, err := pg.Select[[]byte](t.Ctx, `SELECT payload FROM tj_jobs WHERE job = $1 ORDER BY run_at, id`, job.Name())
 	if err != nil {
 		t.Fatalf("tjtest: queued jobs: %v", err)
 	}

@@ -173,17 +173,17 @@ func (w *worker) running() int {
 
 const (
 	claimSQL = `WITH next AS (
-		SELECT id FROM jobs WHERE queue = $1 AND run_at <= now()
+		SELECT id FROM tj_jobs WHERE queue = $1 AND run_at <= now()
 		ORDER BY run_at, id LIMIT $2 FOR UPDATE SKIP LOCKED)
-	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $3::interval, lease = gen_random_uuid()
-	FROM next WHERE jobs.id = next.id
-	RETURNING jobs.id, jobs.lease, jobs.queue, jobs.job, jobs.payload, jobs.attempts, jobs.created_at`
+	UPDATE tj_jobs SET attempts = tj_jobs.attempts + 1, run_at = now() + $3::interval, lease = gen_random_uuid()
+	FROM next WHERE tj_jobs.id = next.id
+	RETURNING tj_jobs.id, tj_jobs.lease, tj_jobs.queue, tj_jobs.job, tj_jobs.payload, tj_jobs.attempts, tj_jobs.created_at`
 	claimAnySQL = `WITH next AS (
-		SELECT id FROM jobs WHERE run_at <= now()
+		SELECT id FROM tj_jobs WHERE run_at <= now()
 		ORDER BY run_at, id LIMIT $1 FOR UPDATE SKIP LOCKED)
-	UPDATE jobs SET attempts = jobs.attempts + 1, run_at = now() + $2::interval, lease = gen_random_uuid()
-	FROM next WHERE jobs.id = next.id
-	RETURNING jobs.id, jobs.lease, jobs.queue, jobs.job, jobs.payload, jobs.attempts, jobs.created_at`
+	UPDATE tj_jobs SET attempts = tj_jobs.attempts + 1, run_at = now() + $2::interval, lease = gen_random_uuid()
+	FROM next WHERE tj_jobs.id = next.id
+	RETURNING tj_jobs.id, tj_jobs.lease, tj_jobs.queue, tj_jobs.job, tj_jobs.payload, tj_jobs.attempts, tj_jobs.created_at`
 )
 
 func (w *worker) claim(n int) ([]row, error) {
@@ -249,16 +249,16 @@ func (w *worker) process(ctx context.Context, r row) {
 	case errors.Is(cause, errLeaseLost):
 		log.Warn("job lost", "err", cause, took)
 	case err == nil:
-		if w.settle(log, `DELETE FROM jobs WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
+		if w.settle(log, `DELETE FROM tj_jobs WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
 			log.Info("job done", took)
 		}
 	case errors.Is(cause, errShutdown):
-		if w.settle(log, `UPDATE jobs SET run_at = now(), attempts = attempts - 1, lease = NULL
+		if w.settle(log, `UPDATE tj_jobs SET run_at = now(), attempts = attempts - 1, lease = NULL
 			WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
 			log.Warn("job interrupted; released for another worker", took)
 		}
 	case errors.As(err, &release):
-		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, attempts = attempts - 1, lease = NULL
+		if w.settle(log, `UPDATE tj_jobs SET run_at = now() + $3::interval, attempts = attempts - 1, lease = NULL
 			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, max(release.delay, 0)) {
 			log.Info("job released", "delay", release.delay.String(), took)
 		}
@@ -266,7 +266,7 @@ func (w *worker) process(ctx context.Context, r row) {
 		w.fail(r, d, err, log, took)
 	default:
 		wait := d.opts.backoff(r.Attempts)
-		if w.settle(log, `UPDATE jobs SET run_at = now() + $3::interval, last_error = $4, lease = NULL
+		if w.settle(log, `UPDATE tj_jobs SET run_at = now() + $3::interval, last_error = $4, lease = NULL
 			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, wait, err.Error()) {
 			log.Warn("job will retry", errAttrs(err, "retry_in", wait.String(), took)...)
 		}
@@ -315,9 +315,9 @@ func (w *worker) fail(r row, d *Def, err error, log *slog.Logger, attrs ...any) 
 	if errors.As(err, &fail) {
 		err = fail.err
 	}
-	if !w.settle(log, `WITH j AS (DELETE FROM jobs WHERE id = $1 AND lease = $2
+	if !w.settle(log, `WITH j AS (DELETE FROM tj_jobs WHERE id = $1 AND lease = $2
 			RETURNING id, queue, job, payload, attempts, created_at)
-		INSERT INTO failed_jobs (id, queue, job, payload, attempts, error, created_at)
+		INSERT INTO tj_failed_jobs (id, queue, job, payload, attempts, error, created_at)
 		SELECT id, queue, job, payload, attempts, $3, created_at FROM j`, r.ID, r.Lease, err.Error()) {
 		return
 	}
@@ -381,7 +381,7 @@ func (w *worker) heartbeat(ctx context.Context) {
 func (w *worker) renew(leases []uuid.UUID) ([]uuid.UUID, error) {
 	ctx, cancel := context.WithTimeout(w.base, settleTimeout)
 	defer cancel()
-	return pg.Select[uuid.UUID](ctx, `UPDATE jobs SET run_at = now() + $2::interval
+	return pg.Select[uuid.UUID](ctx, `UPDATE tj_jobs SET run_at = now() + $2::interval
 		WHERE lease = ANY($1::uuid[]) RETURNING lease`, leases, lease)
 }
 

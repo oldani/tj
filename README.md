@@ -53,6 +53,14 @@ The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create
 app's [commands](#commands). Migrations run only with an
 explicit `migrate up`.
 
+tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
+`tj_job_schedules` and `tj_tls_certs`. Their migrations ship inside tj, apply
+before yours on `migrate up`, are recorded in `tj_db_version` and show as
+`tj/…` in `migrate status`. They only go forward; `migrate down` rolls back
+your migrations only. After upgrading tj, `serve` and `queue work` refuse to
+start until `migrate up` has applied any new tj migrations. Don't edit these
+tables or name your own with a `tj_` prefix.
+
 ### Settings
 
 ```go
@@ -330,7 +338,7 @@ or user type: the scaffold's `handlers/auth.go` and `db/users.go` are yours.
 
 ### Jobs — `tj/queue`
 
-Background jobs live in the `jobs` table of your database and run on workers
+Background jobs live in tj's `tj_jobs` table in your database and run on workers
 that claim them with `FOR UPDATE SKIP LOCKED`. `queue.Define` names a job and
 gives it a handler that receives the job's arguments. The arguments are stored
 as JSON, so pass IDs, not open resources. Name the definition after the action
@@ -380,7 +388,7 @@ jobs.PruneSessions.Dispatch(c, struct{}{})
   fails it. `queue.Fail(err)` fails it now; `queue.Release(d)` runs it again after
   `d` without using a try. Panics are recovered and count as errors
   (`*queue.PanicError` has the stack); a timeout is `*queue.TimeoutError`.
-- **Failures** move the job to `failed_jobs`, call the `OnFail` hook if it has
+- **Failures** move the job to `tj_failed_jobs`, call the `OnFail` hook if it has
   one, and log one ERROR line `job failed` with `job`, `job_id`, `queue`,
   `attempt` and `err`. A retry is a WARN line, a success INFO. `OnFail` returns a
   copy of the definition, so chain it where you declare the job.
@@ -432,16 +440,10 @@ var Schedule = []*queue.Periodic{
 ```
 
 A scheduled job is registered automatically. Its name, spec and a hash of its
-arguments identify it in `job_schedules`, so `Report.Every(time.Hour,
+arguments identify it in `tj_job_schedules`, so `Report.Every(time.Hour,
 ReportArgs{Kind: "sales"})` and `ReportArgs{Kind: "ops"}` are separate
 schedules; changing the arguments or spec starts a new schedule that first runs
 at its next slot. `queue schedule` prints each one's next and last run.
-
-#### Adding jobs to an existing app
-
-Apps created before tj had jobs need the tables: run `tj migrate create
-add_jobs` and copy the `jobs`, `failed_jobs` and `job_schedules` tables and
-indexes from tj's `cmd/tj/template/db/migrations/00001_init.sql`.
 
 ### Commands
 

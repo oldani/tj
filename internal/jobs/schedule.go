@@ -103,7 +103,7 @@ func NextRuns(ctx context.Context, entries []*Periodic) ([]NextRun, error) {
 	for i, e := range entries {
 		keys[i] = e.key()
 	}
-	rows, err := pg.Select[scheduleState](ctx, `SELECT name, last_run_at, created_at FROM job_schedules WHERE name = ANY($1)`, keys)
+	rows, err := pg.Select[scheduleState](ctx, `SELECT name, last_run_at, created_at FROM tj_job_schedules WHERE name = ANY($1)`, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -160,12 +160,12 @@ func scheduleTick(ctx context.Context, log *slog.Logger, entries []*Periodic, no
 	for i, e := range entries {
 		names[i] = e.key()
 	}
-	if _, err := pg.Exec(ctx, `INSERT INTO job_schedules (name, created_at)
+	if _, err := pg.Exec(ctx, `INSERT INTO tj_job_schedules (name, created_at)
 		SELECT unnest($1::text[]), $2 ON CONFLICT (name) DO NOTHING`, names, now); err != nil {
 		return 0, err
 	}
 	rows, err := pg.Select[scheduleRow](ctx, `SELECT name, coalesce(last_run_at, created_at) AS since
-		FROM job_schedules WHERE name = ANY($1)`, names)
+		FROM tj_job_schedules WHERE name = ANY($1)`, names)
 	if err != nil {
 		return 0, err
 	}
@@ -191,7 +191,7 @@ func scheduleTick(ctx context.Context, log *slog.Logger, entries []*Periodic, no
 
 func enqueue(ctx context.Context, log *slog.Logger, e *Periodic, due, now time.Time) error {
 	return pg.Tx(ctx, func(ctx context.Context) error {
-		n, err := pg.Exec(ctx, `UPDATE job_schedules SET last_run_at = $2 WHERE name = $1 AND coalesce(last_run_at, created_at) < $3`,
+		n, err := pg.Exec(ctx, `UPDATE tj_job_schedules SET last_run_at = $2 WHERE name = $1 AND coalesce(last_run_at, created_at) < $3`,
 			e.key(), now, due)
 		if err != nil || n == 0 {
 			return err
