@@ -3,8 +3,6 @@ package jobs_test
 import (
 	"context"
 	"errors"
-	"flag"
-	"os"
 	"testing"
 	"time"
 
@@ -34,10 +32,6 @@ var (
 var gate, finished chan struct{}
 
 func TestMain(m *testing.M) {
-	flag.Parse()
-	if testing.Short() {
-		os.Exit(m.Run())
-	}
 	tjtest.Main(m, func() *tj.App {
 		return tj.New(func(tj.Mode) settings { return settings{tj.Defaults()} }).
 			Jobs(failing, releasing, gated, child)
@@ -63,9 +57,6 @@ func renew(tt *tjtest.T, w jobs.TestWorker, lease uuid.UUID) []uuid.UUID {
 }
 
 func TestLateHeartbeatLeavesASettledRetryAlone(t *testing.T) {
-	if testing.Short() {
-		t.Skip("needs Postgres")
-	}
 	t.Parallel()
 	tt := tjtest.New(t)
 	id, err := failing.Dispatch(tt.Ctx, struct{}{})
@@ -85,9 +76,6 @@ func TestLateHeartbeatLeavesASettledRetryAlone(t *testing.T) {
 }
 
 func TestReclaimingAReleasedJobFencesTheOldClaim(t *testing.T) {
-	if testing.Short() {
-		t.Skip("needs Postgres")
-	}
 	t.Parallel()
 	tt := tjtest.New(t)
 	if _, err := releasing.Dispatch(tt.Ctx, struct{}{}); err != nil {
@@ -110,9 +98,6 @@ func TestReclaimingAReleasedJobFencesTheOldClaim(t *testing.T) {
 }
 
 func TestOneShotWorkerWaitsForChildrenOfRunningJobs(t *testing.T) {
-	if testing.Short() {
-		t.Skip("needs Postgres")
-	}
 	tt := tjtest.New(t)
 	gate, finished = make(chan struct{}), make(chan struct{})
 	if _, err := gated.Dispatch(tt.Ctx, struct{}{}); err != nil {

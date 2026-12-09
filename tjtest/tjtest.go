@@ -44,6 +44,9 @@ func run(m *testing.M, build func() *tj.App) int {
 	if !flag.Parsed() {
 		flag.Parse()
 	}
+	if testing.Short() {
+		return m.Run()
+	}
 	ctx := context.Background()
 	dsn, stop, err := StartPostgres(ctx)
 	if err != nil {
@@ -133,6 +136,9 @@ type T struct {
 
 func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	t.Helper()
+	if testing.Short() {
+		t.Skip("tjtest: needs Postgres; skipped with -short")
+	}
 	if env.build == nil {
 		t.Fatal("tjtest: call tjtest.Main from TestMain")
 	}

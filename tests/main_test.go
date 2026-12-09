@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"net/http"
 	"os"
@@ -23,13 +22,7 @@ import (
 	"github.com/oldani/tj/tjtest"
 )
 
-func TestMain(m *testing.M) {
-	flag.Parse()
-	if testing.Short() {
-		os.Exit(0)
-	}
-	tjtest.Main(m, newApp)
-}
+func TestMain(m *testing.M) { tjtest.Main(m, newApp) }
 
 type settings struct {
 	tj.Settings
