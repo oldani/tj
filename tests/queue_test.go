@@ -173,9 +173,7 @@ func TestOneShotWorkerRunsChildJobs(t *testing.T) {
 	for n := range 40 {
 		dispatch(tt, parent, struct{ N int }{N: n})
 	}
-	if err := jobs.WorkOnce(tt.Ctx, jobs.WorkOptions{Workers: 8}); err != nil {
-		t.Fatal(err)
-	}
+	tt.Command("queue", "work", "--once", "--workers", "8").AssertSuccessful()
 	if got := len(events(tt)); got != 40 {
 		t.Fatalf("%d children ran, want 40", got)
 	}
