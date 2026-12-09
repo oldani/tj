@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -19,10 +20,16 @@ type bareSettings struct{ tj.Settings }
 
 func bareApp(t *testing.T) *tj.App {
 	t.Helper()
+	return countingApp(t, new(int))
+}
+
+func countingApp(t *testing.T, boots *int) *tj.App {
+	t.Helper()
 	t.Setenv("SECRET_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("DATABASE_URL", "postgres://tj@127.0.0.1:1/tj")
 	dir := t.TempDir()
 	return tj.New(func(tj.Mode) bareSettings {
+		*boots++
 		s := bareSettings{tj.Defaults()}
 		s.StoragePath = dir
 		return s
@@ -50,7 +57,11 @@ func (b *bare) Logs() string {
 
 func serveBare(t *testing.T, routes func(ctx context.Context, r *api.Router)) *bare {
 	t.Helper()
-	inst, err := bareApp(t).Routes(routes).Boot(t.Context(), tj.ModeTest, nil)
+	app := bareApp(t)
+	if routes != nil {
+		app.Routes(routes)
+	}
+	inst, err := app.Boot(t.Context(), tj.ModeTest, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,4 +103,18 @@ func respond(t *testing.T, ctx context.Context, res api.Response) (*httptest.Res
 	b := serveHandler(t, http.MethodPost, "/orders", func(*gin.Context) api.Response { return res })
 	w := b.do(ctx, http.MethodPost, "/orders", "", nil)
 	return w, b.Logs()
+}
+
+func mustPanic(t *testing.T, name string, f func()) {
+	t.Helper()
+	defer func() {
+		t.Helper()
+		r := recover()
+		if r == nil {
+			t.Errorf("%s: no panic", name)
+		} else if _, isRuntime := r.(runtime.Error); isRuntime {
+			t.Errorf("%s: runtime panic %v, want a panic explaining the misuse", name, r)
+		}
+	}()
+	f()
 }

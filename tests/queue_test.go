@@ -18,7 +18,7 @@ import (
 	"github.com/oldani/tj/tjtest"
 )
 
-var testJobs = []queue.Definition{record, flaky, doomed, panicky, waiting, slow, blocking, pointer, parent, anything}
+var testJobs = []queue.Definition{record, flaky, doomed, panicky, waiting, slow, blocking, pointer, parent, anything, *byValue, plain, backingOff}
 
 var testSchedule = []*queue.Periodic{tick.Cron("0 3 * * *", struct{}{}), record.Every(time.Hour, named{Name: "hourly"})}
 
@@ -83,6 +83,14 @@ var (
 	})
 
 	unregistered = queue.Define("unregistered", func(context.Context, struct{}) error { return nil })
+
+	byValue = queue.Define("by-value", func(ctx context.Context, a named) error { return note(ctx, "by value "+a.Name) })
+
+	plain = queue.Define("plain", func(context.Context, named) error { return errDoomed })
+	_     = plain.OnFail(func(ctx context.Context, a named, _ error) error { return note(ctx, "hooked "+a.Name) })
+
+	backingOff = queue.Define("backing-off", func(context.Context, struct{}) error { return errDoomed },
+		queue.Options{Tries: 4, Backoff: []time.Duration{0, 10 * time.Minute}})
 )
 
 func newQueueTest(t *testing.T, configure ...func(*tj.Settings)) *tjtest.T {
@@ -219,6 +227,9 @@ func TestFailedJobs(t *testing.T) {
 	}
 	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_failed_jobs WHERE id = $1`, id); got != 2 {
 		t.Fatalf("attempts = %d, want 2", got)
+	}
+	if got := tjtest.Get[int](tt, `SELECT attempts FROM tj_failed_jobs WHERE job = 'panicky'`); got != 1 {
+		t.Fatalf("panicky attempts = %d, want 1 by default", got)
 	}
 
 	tt.Command("queue", "failed").AssertSuccessful().
@@ -381,4 +392,41 @@ func TestScheduleList(t *testing.T) {
 		AssertOutputContains("never").
 		AssertOutputContains("tick 0 3 * * *").
 		AssertOutputContains(`record every 1h0m0s {"Name":"hourly"}`)
+}
+
+func TestOnFailCopyLeavesTheOriginalAlone(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	dispatch(tt, plain, named{Name: "p"})
+	tt.RunJobs()
+	tt.AssertReported(errDoomed)
+	assertEvents(tt)
+}
+
+func TestScheduledAndValueJobsAreRegistered(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	dispatch(tt, tick, struct{}{})
+	dispatch(tt, byValue, named{Name: "v"})
+	tt.RunJobs().AssertNothingReported()
+	assertEvents(tt, "tick", "by value v")
+}
+
+func TestBackoffRepeatsTheLastDelay(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	id := dispatch(tt, backingOff, struct{}{})
+	retryIn := func(attempts int, low, high string) {
+		tt.Helper()
+		if !tjtest.Get[bool](tt, `SELECT EXISTS (SELECT FROM tj_jobs WHERE id = $1 AND attempts = $2 AND run_at BETWEEN now() + $3::interval AND now() + $4::interval)`,
+			id, attempts, low, high) {
+			tt.Fatalf("want attempt %d to retry in %s-%s, got %s", attempts, low, high, tjtest.Get[string](tt,
+				`SELECT coalesce((SELECT attempts || ' attempts, retry in ' || (run_at - now()) FROM tj_jobs WHERE id = $1), 'no retry left')`, id))
+		}
+	}
+	tt.RunJobs()
+	retryIn(2, "9 minutes", "10 minutes")
+	tt.Exec(`UPDATE tj_jobs SET run_at = now() WHERE id = $1`, id)
+	tt.RunJobs()
+	retryIn(3, "9 minutes", "10 minutes")
 }

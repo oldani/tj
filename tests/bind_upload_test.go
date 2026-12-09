@@ -8,7 +8,6 @@ import (
 	"mime/multipart"
 	"net/http"
 	"reflect"
-	"runtime"
 	"testing"
 
 	. "github.com/oldani/tj/api"
@@ -179,11 +178,5 @@ func TestUploadSizeWithoutUnitPanics(t *testing.T) {
 		File *Upload `json:"file" binding:"maxsize=2"`
 	}
 	body, ctype := multipartBody(t, nil, formPart{"file", "f.bin", []byte("x")})
-	defer func() {
-		r := recover()
-		if _, isRuntime := r.(runtime.Error); r == nil || isRuntime {
-			t.Fatalf("recovered %v, want a panic about the size", r)
-		}
-	}()
-	bindRequest(t, ctype, body, &in)
+	mustPanic(t, "maxsize=2", func() { bindRequest(t, ctype, body, &in) })
 }
