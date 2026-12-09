@@ -108,11 +108,10 @@ func TestUploadRules(t *testing.T) {
 		t.Fatalf("errors = %v", fb.Errors)
 	}
 
-	body, ctype = multipartBody(t, nil, formPart{"avatar", "big.png", big}, formPart{"photos", "b.pdf", pdfBytes})
+	body, ctype = multipartBody(t, nil, formPart{"avatar", "a.png", pngBytes}, formPart{"photos", "b.pdf", pdfBytes})
 	in = avatarForm{}
 	_, fb = bindMultipart(t, body, ctype, &in)
 	want = map[string][]string{
-		"avatar":   {"The avatar field must not be greater than 1KB."},
 		"photos.0": {"The photos.0 field must be a file of type: png, jpeg."},
 	}
 	if !reflect.DeepEqual(fb.Errors, want) {

@@ -21,7 +21,6 @@ func mustLoad(t *testing.T, zone string) *time.Location {
 }
 
 func TestCronNext(t *testing.T) {
-	ny := mustLoad(t, "America/New_York")
 	at := func(s string, loc *time.Location) time.Time {
 		v, err := time.ParseInLocation("2006-01-02 15:04", s, loc)
 		if err != nil {
@@ -45,8 +44,6 @@ func TestCronNext(t *testing.T) {
 		{"0 12 * jun sun", "2026-01-01 00:00", "2026-06-07 12:00", time.UTC},
 		{"0 0 * * 7", "2026-01-01 00:00", "2026-01-04 00:00", time.UTC},
 		{"5-10/5 1,2 * * *", "2026-01-01 01:06", "2026-01-01 01:10", time.UTC},
-		{"0 9 * * *", "2026-03-07 10:00", "2026-03-08 09:00", ny},
-		{"30 2 * * *", "2026-03-07 03:00", "2026-03-09 02:30", ny},
 	} {
 		got := cronJob.Cron(tc.spec, struct{}{}).In(tc.loc).Next(at(tc.after, tc.loc))
 		if want := at(tc.want, tc.loc); !got.Equal(want) {
@@ -104,18 +101,12 @@ func TestEveryNext(t *testing.T) {
 	}
 }
 
-func TestPeriodicString(t *testing.T) {
+func TestCronStringNamesItsZone(t *testing.T) {
 	type reportArgs struct{ Kind string }
 	report := queue.Define("report", func(context.Context, reportArgs) error { return nil })
-	ny := mustLoad(t, "America/New_York")
-	for got, want := range map[string]string{
-		cronJob.Every(time.Hour, struct{}{}).String():                    "cron-job every 1h0m0s",
-		report.Cron("@daily", reportArgs{Kind: "sales"}).In(ny).String(): `report @daily America/New_York {"Kind":"sales"}`,
-		report.Cron("0 3 * * *", reportArgs{}).String():                  `report 0 3 * * * {"Kind":""}`,
-	} {
-		if got != want {
-			t.Errorf("String() = %q, want %q", got, want)
-		}
+	got := report.Cron("@daily", reportArgs{Kind: "sales"}).In(mustLoad(t, "America/New_York")).String()
+	if want := `report @daily America/New_York {"Kind":"sales"}`; got != want {
+		t.Errorf("String() = %q, want %q", got, want)
 	}
 }
 

@@ -3,7 +3,6 @@ package tests
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -112,17 +111,6 @@ func routes(ctx context.Context, root *Router) {
 		var none []string
 		return OK(map[string]any{"items": none})
 	})
-	r.GET("/users/:id", func(c *gin.Context) Response {
-		id, res := ParamUUID(c, "id")
-		if res != nil {
-			return res
-		}
-		email, err := pg.Get[string](c, `SELECT email FROM users WHERE id = $1`, id)
-		if err != nil {
-			return Error(err)
-		}
-		return OK(map[string]string{"email": email})
-	})
 	r.POST("/dupe", func(c *gin.Context) Response {
 		for range 2 {
 			if _, err := pg.Exec(c, `INSERT INTO users (email, password_hash) VALUES ('dupe@example.com', 'x')`); err != nil {
@@ -132,10 +120,6 @@ func routes(ctx context.Context, root *Router) {
 		return NoContent()
 	})
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
-	r.GET("/oops", func(*gin.Context) Response { return Error(fmt.Errorf("loading report: %w", errSecret)) })
-	r.GET("/busy", func(*gin.Context) Response {
-		return Error(&HTTPError{Status: http.StatusServiceUnavailable, Message: "Back in a minute.", Header: http.Header{"Retry-After": {"60"}}})
-	})
 	r.POST("/upload", upload)
 	big := r.Group("/big", Limit(Limits{Body: 3 << 20, Upload: 3 << 20, Files: 3}))
 	big.POST("/upload", upload)
@@ -205,8 +189,6 @@ func routes(ctx context.Context, root *Router) {
 	})
 	authed.POST("/me/touch", func(*gin.Context) Response { return NoContent() })
 }
-
-var errSecret = errors.New("secret detail")
 
 func ctx(t *tjtest.T) context.Context { return t.Ctx }
 

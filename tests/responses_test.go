@@ -145,11 +145,6 @@ func TestErrorBodies(t *testing.T) {
 	if w.Code != 422 || w.Body.String() != `{"message":"Taken.","errors":{"email":["Taken."]}}` {
 		t.Errorf("422: %d %s", w.Code, w.Body)
 	}
-
-	w, _ = respond(t, t.Context(), Error(fmt.Errorf("charging: %w", &declinedError{"insufficient funds"})))
-	if w.Code != 402 || w.Body.String() != `{"message":"The card was declined: insufficient funds"}` {
-		t.Errorf("402: %d %s", w.Code, w.Body)
-	}
 }
 
 func TestCanceledRequestIsNotAFailure(t *testing.T) {

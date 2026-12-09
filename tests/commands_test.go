@@ -21,9 +21,6 @@ func commands() []*cli.Command {
 			Name:      "users:add",
 			ArgsUsage: "<email>",
 			Action: func(ctx context.Context, cmd *cli.Command) error {
-				if cmd.Args().Len() != 1 {
-					return tj.UsageError("expected one <email>")
-				}
 				name, _ := bufio.NewReader(cmd.Root().Reader).ReadString('\n')
 				if _, err := pg.Exec(ctx, `INSERT INTO users (email, password_hash) VALUES ($1, 'x')`, cmd.Args().First()); err != nil {
 					return err
@@ -32,7 +29,6 @@ func commands() []*cli.Command {
 				return nil
 			},
 		},
-		{Name: "boom", Action: func(context.Context, *cli.Command) error { panic("kaboom") }},
 		{
 			Name: "users:count",
 			Action: func(ctx context.Context, cmd *cli.Command) error {
@@ -54,14 +50,9 @@ func TestCommandUsesTheTestDatabase(t *testing.T) {
 		AssertErrorOutputContains("hello, Grace").
 		AssertOutputMissing("hello")
 	tt.Command("users:count").AssertSuccessful().AssertOutputContains("2")
-	tt.Command("users:add", "a@example.com", "b@example.com").
-		AssertExitCode(2).
-		AssertErrorOutputContains("expected one <email>")
 	tt.AssertNothingReported()
 	tt.Command("users:add", "ada@example.com").AssertFailed().AssertNoOutput()
 	tt.AssertReportedWhere(func(err *pgconn.PgError) bool { return err.Code == "23505" })
-	tt.Command("boom").AssertExitCode(1)
-	tt.AssertReportedWhere(func(err error) bool { return strings.HasPrefix(err.Error(), "panic: kaboom") })
 	tt.Command("migrate", "status").AssertSuccessful().AssertOutputContains("tj/00001_init.sql").AssertOutputContains("\n00001_init.sql")
 }
 

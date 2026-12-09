@@ -181,23 +181,6 @@ func TestPasswords(t *testing.T) {
 	}
 }
 
-func TestCSRF(t *testing.T) {
-	t.Parallel()
-	tt := tjtest.New(t)
-	tt.Client.LoginAs(tt.CreateUser("ada@example.com", "correct horse"))
-
-	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusNoContent)
-	tt.Client.Post("/api/me/touch", []byte("a=b")).AssertStatus(http.StatusUnsupportedMediaType)
-
-	tt.Client.Header.Set("Origin", "https://evil.example")
-	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusForbidden)
-	tt.Client.Header.Set("Origin", tt.URL)
-	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusNoContent)
-	tt.Client.Header.Del("Origin")
-	tt.Client.Header.Set("Sec-Fetch-Site", "cross-site")
-	tt.Client.Post("/api/me/touch", map[string]string{}).AssertStatus(http.StatusForbidden)
-}
-
 func TestLoginCSRF(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)

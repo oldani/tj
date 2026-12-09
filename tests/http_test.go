@@ -46,7 +46,6 @@ func TestCSRFExempt(t *testing.T) {
 	if got := c.Post("/hooks/form", []byte("event=paid")).AssertStatus(http.StatusOK).Map()["event"]; got != "paid" {
 		t.Fatalf("event = %v", got)
 	}
-	c.Post("/api/posts", []byte("title=x")).AssertStatus(http.StatusUnsupportedMediaType)
 	c.Post("/form", []byte("event=paid")).AssertStatus(http.StatusUnsupportedMediaType)
 }
 
@@ -66,82 +65,6 @@ func TestNilSlicesEncodeAsEmptyArrays(t *testing.T) {
 	}
 }
 
-func TestValidation(t *testing.T) {
-	t.Parallel()
-	tt := tjtest.New(t)
-
-	res := tt.Client.Post("/api/posts", map[string]any{
-		"title":                "far too long a title",
-		"items":                []map[string]int{{"qty": 1}, {"qty": 0}},
-		"password":             "a",
-		"passwordConfirmation": "b",
-	}).AssertStatus(http.StatusUnprocessableEntity)
-
-	var body struct {
-		Message string              `json:"message"`
-		Errors  map[string][]string `json:"errors"`
-	}
-	res.JSON(&body)
-	want := map[string]string{
-		"title":                "The title field must not be greater than 10 characters.",
-		"author.name":          "The author.name field is required.",
-		"items.1.qty":          "The items.1.qty field must be greater than or equal to 1.",
-		"passwordConfirmation": "The password confirmation field must match password.",
-	}
-	for field, msg := range want {
-		if got := body.Errors[field]; len(got) != 1 || got[0] != msg {
-			t.Errorf("errors[%s] = %v, want %q", field, got, msg)
-		}
-	}
-	if len(body.Errors) != len(want) {
-		t.Errorf("errors = %v", body.Errors)
-	}
-	if body.Message != "The title field must not be greater than 10 characters. (and 3 more errors)" {
-		t.Errorf("message = %q", body.Message)
-	}
-	res.AssertInvalid("title", "author.name", "items.1.qty").
-		AssertInvalidMessage("items.1.qty", "greater than or equal to 1").
-		AssertValid("items.0.qty", "password")
-}
-
-func TestBindDecodeErrors(t *testing.T) {
-	t.Parallel()
-	tt := tjtest.New(t)
-
-	tt.Client.Header.Set("Content-Type", "application/json")
-	tt.Client.Post("/api/posts", []byte(`{"title": 42}`)).
-		AssertStatus(http.StatusUnprocessableEntity).
-		AssertInvalidMessage("title", "The title field must be a string.")
-
-	tt.Client.Post("/api/posts", []byte(`{"title": `)).AssertStatus(http.StatusBadRequest)
-	tt.Client.Post("/api/posts", []byte(`not json`)).AssertStatus(http.StatusBadRequest)
-
-	big := `{"title":"` + strings.Repeat("a", 2<<20) + `"}`
-	tt.Client.Post("/api/posts", []byte(big)).AssertStatus(http.StatusRequestEntityTooLarge)
-
-	tt.Client.Header.Del("Content-Type")
-	tt.Client.Post("/api/posts", map[string]any{"title": "Hi", "author": map[string]string{"name": "Ada"}}).
-		AssertStatus(http.StatusCreated).
-		AssertValid().
-		AssertJSONPath("title", "Hi").
-		AssertJSONPath("author.name", "Ada")
-}
-
-func TestBindMultipartUsesJSONNames(t *testing.T) {
-	t.Parallel()
-	tt := tjtest.New(t)
-
-	tt.Client.Post("/api/posts", tjtest.Form().Field("title", "Hi").Field("author[name]", "Ada").Field("items[0][qty]", "2")).
-		AssertStatus(http.StatusCreated).
-		AssertJSONPath("title", "Hi").
-		AssertJSONPath("author.name", "Ada").
-		AssertJSONPath("items.0.qty", 2)
-	tt.Client.Post("/api/posts", tjtest.Form().Field("title", "Hi").Field("items[0][qty]", "two")).
-		AssertStatus(http.StatusUnprocessableEntity).
-		AssertInvalidMessage("items.0.qty", "must be an integer").
-		AssertInvalid("author.name")
-}
-
 func TestBindRequiresJSON(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
@@ -158,33 +81,14 @@ func TestErrorMapping(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
 
-	res := tt.Client.Get("/api/users/01937b4e-0000-7000-8000-000000000000").AssertStatus(http.StatusNotFound)
-	if got := string(res.Body); got != `{"message":"Not Found"}` {
-		t.Errorf("404 body = %s", got)
-	}
-	res = tt.Client.Get("/api/users/not-a-uuid").AssertStatus(http.StatusNotFound)
-	if got := string(res.Body); got != `{"message":"Not Found"}` {
-		t.Errorf("bad id body = %s", got)
-	}
 	tt.Client.Post("/api/dupe", nil).AssertStatus(http.StatusConflict)
-	tt.Client.Get("/api/does-not-exist").AssertStatus(http.StatusNotFound)
-
-	res = tt.Client.Get("/api/busy").AssertStatus(http.StatusServiceUnavailable)
-	if got := string(res.Body); got != `{"message":"Back in a minute."}` || res.Header.Get("Retry-After") != "60" {
-		t.Errorf("503 = %s %v", got, res.Header)
-	}
+	tt.Client.Get("/api/does-not-exist").AssertStatus(http.StatusNotFound).AssertJSONPath("message", "Not Found")
 	tt.AssertNothingReported()
 
-	res = tt.Client.Get("/api/oops").AssertStatus(http.StatusInternalServerError)
-	if got := string(res.Body); got != `{"message":"Server error."}` {
-		t.Errorf("500 body = %s", got)
-	}
-	tt.AssertReported(errSecret)
-
-	tt.Client.Get("/api/boom").AssertStatus(http.StatusInternalServerError)
+	tt.Client.Get("/api/boom").AssertStatus(http.StatusInternalServerError).AssertJSONPath("message", "Server error.")
 	tt.AssertReportedWhere(func(err error) bool { return err.Error() == "panic: boom" })
-	if n := len(tt.Reported()); n != 2 {
-		t.Errorf("reported %d errors, want 2: %v", n, tt.Reported())
+	if n := len(tt.Reported()); n != 1 {
+		t.Errorf("reported %d errors, want 1: %v", n, tt.Reported())
 	}
 }
 

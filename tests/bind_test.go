@@ -223,20 +223,14 @@ type bindInput struct {
 	Age       int    `json:"age"       binding:"gte=18"`
 }
 
-func TestBindFormUsesJSONNames(t *testing.T) {
-	var in bindInput
-	w := bindRequest(t, "application/x-www-form-urlencoded", []byte("firstName=Ada&age=30"), &in)
-	if w.Code != http.StatusOK || in.FirstName != "Ada" || in.Age != 30 {
-		t.Fatalf("%d %s %+v", w.Code, w.Body, in)
-	}
-
+func TestBindMultipartUsesJSONNames(t *testing.T) {
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
 	_ = mw.WriteField("firstName", "Grace")
 	_ = mw.WriteField("age", "40")
 	_ = mw.Close()
-	in = bindInput{}
-	w = bindRequest(t, mw.FormDataContentType(), buf.Bytes(), &in)
+	var in bindInput
+	w := bindRequest(t, mw.FormDataContentType(), buf.Bytes(), &in)
 	if w.Code != http.StatusOK || in.FirstName != "Grace" || in.Age != 40 {
 		t.Fatalf("multipart: %d %s %+v", w.Code, w.Body, in)
 	}
@@ -588,18 +582,6 @@ func TestBindNormalizes(t *testing.T) {
 	}
 	if !reflect.DeepEqual(in, want) {
 		t.Fatalf("got  %+v\nwant %+v", in, want)
-	}
-}
-
-func TestBindTrimsBeforeValidating(t *testing.T) {
-	var in bindInput
-	if code, body := bindJSON(t, `{"firstName":"   ","age":20}`, &in); code != http.StatusUnprocessableEntity ||
-		!reflect.DeepEqual(body.Errors, map[string][]string{"firstName": {"The first name field is required."}}) {
-		t.Fatalf("%d %v", code, body.Errors)
-	}
-	in = bindInput{}
-	if code, body := bindJSON(t, `{"firstName":"  Ada  ","age":20}`, &in); code != http.StatusOK || in.FirstName != "Ada" {
-		t.Fatalf("%d %v %+v", code, body.Errors, in)
 	}
 }
 

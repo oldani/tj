@@ -141,7 +141,6 @@ func TestUploadTooLarge(t *testing.T) {
 	tt := tjtest.New(t, func(s *tj.Settings) { s.MaxUploadSize = 4 })
 	tt.Client.Post("/api/upload", tjtest.Form().File("file", "big.txt", []byte("more than four bytes"))).
 		AssertStatus(http.StatusRequestEntityTooLarge)
-
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 	var written atomic.Int64
