@@ -3,79 +3,21 @@ package tj
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
-	"github.com/gin-gonic/gin"
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/acme/autocert"
 
-	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/internal/jobs"
-	"github.com/oldani/tj/storage"
+	"github.com/oldani/tj/pg"
 )
 
-func init() { gin.SetMode(gin.ReleaseMode) }
-
-func (i *Instance) Handler() (http.Handler, error) {
-	s := i.Settings
-	e := gin.New()
-	e.ContextWithFallback = true
-	e.RemoveExtraSlash = true
-	e.MaxMultipartMemory = 8 << 20
-	if err := e.SetTrustedProxies(s.TrustedProxies); err != nil {
-		return nil, fmt.Errorf("TRUSTED_PROXIES: %w", err)
-	}
-
-	e.GET("/health", i.health)
-	e.HEAD("/health", i.health)
-	e.Use(api.Limit(api.Limits{}))
-
-	r := api.NewRouter(&e.RouterGroup)
-	for _, fn := range i.app.routes {
-		fn(i.Ctx, r)
-	}
-
-	e.GET(storage.SignedPath+"*key", signedFile)
-	if i.app.frontend != nil {
-		spa, err := newSPA(i.app.frontend)
-		if err != nil {
-			return nil, err
-		}
-		e.NoRoute(spa.serve)
-	} else {
-		e.NoRoute(api.Wrap(func(*gin.Context) api.Response { return api.Abort(http.StatusNotFound) }))
-	}
-
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		e.ServeHTTP(w, r.WithContext(i.Attach(r.Context())))
-	}), nil
-}
-
-func (i *Instance) health(c *gin.Context) {
-	ctx, cancel := context.WithTimeout(c, time.Second)
-	defer cancel()
-	if err := i.Pool.Ping(ctx); err != nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"status": "unavailable"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"status": "ok"})
-}
-
-func signedFile(c *gin.Context) {
-	key := strings.TrimPrefix(c.Param("key"), "/")
-	if !storage.VerifyURL(c, key, c.Query("expires"), c.Query("signature")) {
-		api.Abort(http.StatusForbidden, "Invalid or expired signature.").Render(c)
-		return
-	}
-	api.File(key).Render(c)
-}
-
 func (i *Instance) serve(ctx context.Context) error {
-	s := i.Settings
+	s := i.settings
 	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 && !s.TLS() {
 		return &EnvError{Invalid: []string{"ALLOWED_HOSTS: required in serve mode (comma-separated hosts, or * for any)"}}
 	}
@@ -121,7 +63,7 @@ func (i *Instance) serve(ctx context.Context) error {
 }
 
 func (i *Instance) startWorkers(ctx context.Context) func() error {
-	s := i.Settings
+	s := i.settings
 	if s.Workers == 0 {
 		if i.app.jobs.Len() > 0 {
 			i.Logger.Info("no workers in this process; set WORKERS or run `" + i.app.name + " queue work`")
@@ -191,4 +133,27 @@ func runServers(ctx context.Context, servers []*http.Server, timeout time.Durati
 		}
 	}
 	return errors.Join(errs...)
+}
+
+type certCache struct{ inst *Instance }
+
+func (c certCache) ctx(ctx context.Context) context.Context { return c.inst.Attach(ctx) }
+
+func (c certCache) Get(ctx context.Context, key string) ([]byte, error) {
+	data, err := pg.Get[[]byte](c.ctx(ctx), `SELECT data FROM tj_tls_certs WHERE key = $1`, key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, autocert.ErrCacheMiss
+	}
+	return data, err
+}
+
+func (c certCache) Put(ctx context.Context, key string, data []byte) error {
+	_, err := pg.Exec(c.ctx(ctx), `INSERT INTO tj_tls_certs (key, data, updated_at) VALUES ($1, $2, now())
+		ON CONFLICT (key) DO UPDATE SET data = excluded.data, updated_at = now()`, key, data)
+	return err
+}
+
+func (c certCache) Delete(ctx context.Context, key string) error {
+	_, err := pg.Exec(c.ctx(ctx), `DELETE FROM tj_tls_certs WHERE key = $1`, key)
+	return err
 }

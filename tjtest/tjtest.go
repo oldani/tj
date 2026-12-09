@@ -122,7 +122,7 @@ type T struct {
 
 	Ctx context.Context
 
-	App *tj.Instance
+	app *tj.Instance
 
 	URL string
 
@@ -177,7 +177,7 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	})
 
 	base := strings.Replace(srv.URL, "127.0.0.1", "localhost", 1)
-	tt := &T{T: t, Ctx: inst.Ctx, App: inst, URL: base, reports: rep}
+	tt := &T{T: t, Ctx: inst.Ctx, app: inst, URL: base, reports: rep}
 	tt.Client = tt.NewClient()
 	return tt
 }

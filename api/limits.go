@@ -1,6 +1,8 @@
 package api
 
 import (
+	"context"
+	"io"
 	"mime"
 	"net/http"
 
@@ -9,14 +11,31 @@ import (
 	"github.com/oldani/tj/internal/core"
 )
 
-type Limits = core.Limits
+type Limits struct {
+	Body   int64
+	Upload int64
+	Files  int
+}
+
+type (
+	limitsKey struct{}
+	bodyKey   struct{}
+)
+
+func limitsOf(ctx context.Context) Limits {
+	if l, ok := ctx.Value(limitsKey{}).(Limits); ok {
+		return l
+	}
+	s := core.From(ctx)
+	return Limits{Body: s.MaxBodySize, Upload: s.MaxUploadSize, Files: s.MaxUploadFiles}
+}
 
 const multipartOverhead = 1 << 20
 
 func Limit(l Limits) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		r := c.Request
-		cur := core.LimitsOf(r.Context())
+		cur := limitsOf(r.Context())
 		if l.Body > 0 {
 			cur.Body = l.Body
 		}
@@ -26,11 +45,11 @@ func Limit(l Limits) gin.HandlerFunc {
 		if l.Files > 0 {
 			cur.Files = l.Files
 		}
-		ctx := core.WithLimits(r.Context(), cur)
-		body, ok := core.Body(ctx)
+		ctx := context.WithValue(r.Context(), limitsKey{}, cur)
+		body, ok := ctx.Value(bodyKey{}).(io.ReadCloser)
 		if !ok {
 			body = r.Body
-			ctx = core.WithBody(ctx, body)
+			ctx = context.WithValue(ctx, bodyKey{}, body)
 		}
 		c.Request = r.WithContext(ctx)
 		if body != nil && body != http.NoBody {

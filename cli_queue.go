@@ -87,7 +87,7 @@ func (a *App) work(ctx context.Context, i *Instance, cmd *cli.Command) error {
 	if err := i.checkOwnTables(ctx); err != nil {
 		return err
 	}
-	s := i.Settings
+	s := i.settings
 	opts := jobs.WorkOptions{Queues: s.Queues, Workers: cmd.Int("workers")}
 	if cmd.IsSet("queues") {
 		opts.Queues = core.List(cmd.String("queues"))

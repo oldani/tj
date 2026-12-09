@@ -123,8 +123,8 @@ func TestServicesBuiltOncePerBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := ServicesOf[testServices](inst.Ctx)
-	if builds != 1 || s != inst.Services {
-		t.Fatalf("builds = %d, services on ctx = %p, instance = %p", builds, s, inst.Services)
+	if builds != 1 || s != inst.services {
+		t.Fatalf("builds = %d, services on ctx = %p, instance = %p", builds, s, inst.services)
 	}
 	inst.Close()
 	if !s.closed || !s.poolOpenOnClose {

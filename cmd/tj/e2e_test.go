@@ -38,9 +38,9 @@ func TestE2E(t *testing.T) {
 			runIn(t, work, env, bin, append([]string{"new", "example.com/e2e/" + tc.name}, tc.flags...)...)
 			dir := filepath.Join(work, tc.name)
 
-			for _, f := range []string{".env", ".gitignore", "go.sum", "AGENTS.md", "web/AGENTS.md", "web/dist/.gitkeep"} {
+			for _, f := range []string{".env", ".gitignore", "go.sum", "AGENTS.md", "web/AGENTS.md", "web/dist/.gitkeep", ".agents/skills/ui-sdk/SKILL.md", "skills-lock.json"} {
 				_, err := os.Stat(filepath.Join(dir, f))
-				if spaOnly := strings.HasPrefix(f, "web/"); (err == nil) == (spaOnly && tc.flags != nil) {
+				if spaOnly := strings.HasPrefix(f, "web/") || strings.HasPrefix(f, ".agents/") || f == "skills-lock.json"; (err == nil) == (spaOnly && tc.flags != nil) {
 					t.Errorf("%s: exists = %v", f, err == nil)
 				}
 			}

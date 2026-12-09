@@ -1,4 +1,4 @@
-package tj
+package spa
 
 import "testing"
 

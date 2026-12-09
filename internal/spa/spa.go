@@ -1,4 +1,4 @@
-package tj
+package spa
 
 import (
 	"bytes"
@@ -16,7 +16,7 @@ import (
 	"github.com/oldani/tj/api"
 )
 
-type spa struct {
+type SPA struct {
 	files map[string]*asset
 }
 
@@ -33,8 +33,8 @@ type variant struct {
 	etag     string
 }
 
-func newSPA(fsys fs.FS) (*spa, error) {
-	s := &spa{files: map[string]*asset{}}
+func New(fsys fs.FS) (*SPA, error) {
+	s := &SPA{files: map[string]*asset{}}
 	if fsys == nil {
 		return s, nil
 	}
@@ -78,7 +78,7 @@ func etag(data []byte, enc string) string {
 	return `"` + tag + `"`
 }
 
-func (s *spa) serve(c *gin.Context) {
+func (s *SPA) Serve(c *gin.Context) {
 	p := c.Request.URL.Path
 	if p == "/api" || strings.HasPrefix(p, "/api/") {
 		api.Abort(http.StatusNotFound).Render(c)

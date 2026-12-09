@@ -15,7 +15,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/storage"
 )
 
@@ -110,7 +109,7 @@ func (u *Upload) Store(ctx context.Context, dir string) (string, error) {
 }
 
 func (u *Upload) StoreAs(ctx context.Context, key string) error {
-	if u.Size > core.LimitsOf(ctx).Upload {
+	if u.Size > limitsOf(ctx).Upload {
 		return storage.ErrTooLarge
 	}
 	f, err := u.Open()

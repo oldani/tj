@@ -13,6 +13,8 @@ import (
 
 	"github.com/urfave/cli/v3"
 	"golang.org/x/term"
+
+	"github.com/oldani/tj/internal/migrate"
 )
 
 func (a *App) Command() *cli.Command { return a.command(a.open) }
@@ -76,12 +78,12 @@ func (a *App) open(ctx context.Context, full bool) (*Instance, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	i.Logger = textLogger(os.Stderr, i.Settings.LogLevel, term.IsTerminal(int(os.Stderr.Fd())))
+	i.Logger = textLogger(os.Stderr, i.settings.LogLevel, term.IsTerminal(int(os.Stderr.Fd())))
 	return i, i.Close, nil
 }
 
 func (a *App) builtins(open opener) []*cli.Command {
-	migrate := func(fn func(context.Context, *Instance, *cli.Command) error) cli.ActionFunc {
+	dbAction := func(fn func(context.Context, *Instance, *cli.Command) error) cli.ActionFunc {
 		return withInstance(open, false, fn)
 	}
 	return append([]*cli.Command{
@@ -100,17 +102,21 @@ func (a *App) builtins(open opener) []*cli.Command {
 			Name:  "migrate",
 			Usage: "Manage database migrations",
 			Commands: []*cli.Command{
-				{Name: "up", Usage: "Apply all pending migrations", Action: migrate(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+				{Name: "up", Usage: "Apply all pending migrations", Action: dbAction(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
 					return i.MigrateUp(ctx, cmd.Root().ErrWriter)
 				})},
-				{Name: "down", Usage: "Roll back the latest migration", Action: migrate(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
-					return i.MigrateDown(ctx, cmd.Root().ErrWriter)
+				{Name: "down", Usage: "Roll back the latest migration", Action: dbAction(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+					return migrate.Down(ctx, i.pool, a.migrations, cmd.Root().ErrWriter)
 				})},
-				{Name: "status", Usage: "Show migration status", Action: migrate(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
-					return i.MigrateStatus(ctx, cmd.Root().Writer)
+				{Name: "status", Usage: "Show migration status", Action: dbAction(func(ctx context.Context, i *Instance, cmd *cli.Command) error {
+					return migrate.Status(ctx, i.pool, a.migrations, cmd.Root().Writer)
 				})},
-				{Name: "create", Usage: "Create a SQL migration in " + MigrationsDir, ArgsUsage: "<name>", Action: func(_ context.Context, cmd *cli.Command) error {
-					return createMigration(cmd.Args().First(), cmd.Root().ErrWriter)
+				{Name: "create", Usage: "Create a SQL migration in " + migrate.Dir, ArgsUsage: "<name>", Action: func(_ context.Context, cmd *cli.Command) error {
+					err := migrate.Create(cmd.Args().First(), cmd.Root().ErrWriter)
+					if errors.Is(err, migrate.ErrNoName) {
+						return UsageError("%s", err)
+					}
+					return err
 				}},
 			},
 		},

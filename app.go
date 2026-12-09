@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"path"
@@ -15,15 +13,12 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/urfave/cli/v3"
 
 	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/internal/jobs"
-	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/queue"
-	"github.com/oldani/tj/storage"
 )
 
 var version = "dev"
@@ -140,111 +135,6 @@ func (a *App) Run() {
 		stop()
 		os.Exit(code)
 	}
-}
-
-type Instance struct {
-	app      *App
-	Settings *Settings
-	Pool     *pgxpool.Pool
-	Disk     storage.Disk
-	Logger   *slog.Logger
-	Services any
-
-	Ctx  context.Context
-	user core.Provider
-}
-
-func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
-	inst, err := a.BootDB(ctx, mode, configure)
-	if err != nil {
-		return nil, err
-	}
-	if inst.Disk, err = storage.Open(ctx, inst.Settings); err != nil {
-		inst.Close()
-		return nil, err
-	}
-	inst.Ctx = inst.Attach(ctx)
-	if a.services != nil {
-		if inst.Services, err = a.services(inst.Ctx); err != nil {
-			inst.Close()
-			return nil, fmt.Errorf("services: %w", err)
-		}
-		inst.Ctx = inst.Attach(ctx)
-	}
-	return inst, nil
-}
-
-func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
-	var app core.Provider
-	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
-	if len(missing) > 0 {
-		return nil, &EnvError{Missing: missing, Invalid: invalid}
-	}
-	s := app.TJ()
-	s.Mode = mode
-	if configure != nil {
-		configure(s)
-	}
-
-	if len(s.SecretKey) < 32 {
-		invalid = append(invalid, "SECRET_KEY: must be at least 32 characters")
-	}
-	if s.DatabaseURL == "" {
-		invalid = append(invalid, "DATABASE_URL: must not be empty")
-	}
-	cop := http.NewCrossOriginProtection()
-	for _, o := range s.CORSOrigins {
-		if err := cop.AddTrustedOrigin(o); err != nil {
-			invalid = append(invalid, "CORS_ORIGINS: "+err.Error())
-		}
-	}
-	if len(invalid) > 0 {
-		return nil, &EnvError{Invalid: invalid}
-	}
-
-	logger := newLogger(mode, s.LogLevel)
-	pool, err := pg.Connect(ctx, s.DatabaseURL)
-	if err != nil {
-		return nil, err
-	}
-	inst := &Instance{app: a, Settings: s, Pool: pool, Logger: logger, user: app}
-	inst.Ctx = inst.Attach(ctx)
-	return inst, nil
-}
-
-func (i *Instance) Attach(ctx context.Context) context.Context {
-	ctx = core.WithSettings(ctx, i.user)
-	ctx = core.WithPool(ctx, i.Pool)
-	ctx = core.WithDisk(ctx, i.Disk)
-	ctx = core.WithServices(ctx, i.Services)
-	ctx = jobs.WithRegistry(ctx, i.app.jobs)
-	return core.WithLogger(ctx, i.Logger)
-}
-
-func (i *Instance) Close() {
-	if c, ok := i.Services.(io.Closer); ok {
-		if err := c.Close(); err != nil {
-			i.Logger.Error("services: close", "err", err)
-		}
-	}
-	i.Pool.Close()
-}
-
-type EnvError struct {
-	Missing []string
-	Invalid []string
-}
-
-func (e *EnvError) Error() string {
-	var b strings.Builder
-	b.WriteString("configuration error:\n")
-	for _, m := range e.Missing {
-		fmt.Fprintf(&b, "  %s is required but not set\n", m)
-	}
-	for _, m := range e.Invalid {
-		fmt.Fprintf(&b, "  %s\n", m)
-	}
-	return strings.TrimRight(b.String(), "\n")
 }
 
 func binaryName() string {

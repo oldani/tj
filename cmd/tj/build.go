@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/oldani/tj/internal/nocomments"
+	"github.com/oldani/tj/cmd/tj/internal/nocomments"
 )
 
 func cmdBuild() error {

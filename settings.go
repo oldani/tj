@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/internal/migrate"
 )
 
 type Mode = core.Mode
@@ -20,6 +21,8 @@ const (
 type Settings = core.Settings
 
 type S3Settings = core.S3
+
+const MigrationsDir = migrate.Dir
 
 const DefaultCSP = "default-src 'self'; frame-ancestors 'none'"
 

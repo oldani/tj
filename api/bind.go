@@ -21,8 +21,6 @@ import (
 	"github.com/gin-gonic/gin/binding"
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
-
-	"github.com/oldani/tj/internal/core"
 )
 
 func Bind(c *gin.Context, in any) Response {
@@ -46,7 +44,7 @@ func decodeBody(c *gin.Context, in any, errs *fieldErrors) Response {
 		for _, fs := range form.File {
 			files += len(fs)
 		}
-		if limit := core.LimitsOf(c).Files; limit > 0 && files > limit {
+		if limit := limitsOf(c).Files; limit > 0 && files > limit {
 			return Abort(http.StatusRequestEntityTooLarge, fmt.Sprintf("Upload at most %d files at once.", limit))
 		}
 		decodeForm(in, form.Value, form.File, errs)

@@ -1,0 +1,159 @@
+package tj
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/lmittmann/tint"
+
+	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/internal/jobs"
+	"github.com/oldani/tj/internal/migrate"
+	"github.com/oldani/tj/pg"
+	"github.com/oldani/tj/storage"
+)
+
+type Instance struct {
+	app      *App
+	settings *Settings
+	pool     *pgxpool.Pool
+	disk     storage.Disk
+	services any
+	user     core.Provider
+
+	Logger *slog.Logger
+	Ctx    context.Context
+}
+
+func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
+	inst, err := a.BootDB(ctx, mode, configure)
+	if err != nil {
+		return nil, err
+	}
+	if inst.disk, err = storage.Open(ctx, inst.settings); err != nil {
+		inst.Close()
+		return nil, err
+	}
+	inst.Ctx = inst.Attach(ctx)
+	if a.services != nil {
+		if inst.services, err = a.services(inst.Ctx); err != nil {
+			inst.Close()
+			return nil, fmt.Errorf("services: %w", err)
+		}
+		inst.Ctx = inst.Attach(ctx)
+	}
+	return inst, nil
+}
+
+func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
+	var app core.Provider
+	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
+	if len(missing) > 0 {
+		return nil, &EnvError{Missing: missing, Invalid: invalid}
+	}
+	s := app.TJ()
+	s.Mode = mode
+	if configure != nil {
+		configure(s)
+	}
+
+	if len(s.SecretKey) < 32 {
+		invalid = append(invalid, "SECRET_KEY: must be at least 32 characters")
+	}
+	if s.DatabaseURL == "" {
+		invalid = append(invalid, "DATABASE_URL: must not be empty")
+	}
+	cop := http.NewCrossOriginProtection()
+	for _, o := range s.CORSOrigins {
+		if err := cop.AddTrustedOrigin(o); err != nil {
+			invalid = append(invalid, "CORS_ORIGINS: "+err.Error())
+		}
+	}
+	if len(invalid) > 0 {
+		return nil, &EnvError{Invalid: invalid}
+	}
+
+	logger := newLogger(mode, s.LogLevel)
+	pool, err := pg.Connect(ctx, s.DatabaseURL)
+	if err != nil {
+		return nil, err
+	}
+	inst := &Instance{app: a, settings: s, pool: pool, Logger: logger, user: app}
+	inst.Ctx = inst.Attach(ctx)
+	return inst, nil
+}
+
+func (i *Instance) Attach(ctx context.Context) context.Context {
+	ctx = core.WithSettings(ctx, i.user)
+	ctx = core.WithPool(ctx, i.pool)
+	ctx = core.WithDisk(ctx, i.disk)
+	ctx = core.WithServices(ctx, i.services)
+	ctx = jobs.WithRegistry(ctx, i.app.jobs)
+	return core.WithLogger(ctx, i.Logger)
+}
+
+func (i *Instance) Close() {
+	if c, ok := i.services.(io.Closer); ok {
+		if err := c.Close(); err != nil {
+			i.Logger.Error("services: close", "err", err)
+		}
+	}
+	i.pool.Close()
+}
+
+func (i *Instance) MigrateUp(ctx context.Context, out io.Writer) error {
+	return migrate.Up(ctx, i.pool, i.app.migrations, out)
+}
+
+func (i *Instance) checkOwnTables(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	pending, err := migrate.OwnPending(ctx, i.pool)
+	if err != nil {
+		i.Logger.Warn("could not check tj's migrations", "err", err)
+		return nil
+	}
+	if pending {
+		return fmt.Errorf("the database is missing tj's latest tables; run `%s migrate up`", i.app.name)
+	}
+	return nil
+}
+
+type EnvError struct {
+	Missing []string
+	Invalid []string
+}
+
+func (e *EnvError) Error() string {
+	var b strings.Builder
+	b.WriteString("configuration error:\n")
+	for _, m := range e.Missing {
+		fmt.Fprintf(&b, "  %s is required but not set\n", m)
+	}
+	for _, m := range e.Invalid {
+		fmt.Fprintf(&b, "  %s\n", m)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func newLogger(mode Mode, level slog.Level) *slog.Logger {
+	switch mode {
+	case ModeDev:
+		return textLogger(os.Stderr, level, true)
+	case ModeTest:
+		return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: max(level, slog.LevelWarn)}))
+	default:
+		return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	}
+}
+
+func textLogger(w io.Writer, level slog.Level, color bool) *slog.Logger {
+	return slog.New(tint.NewTextHandler(w, &tint.Options{Level: level, TimeFormat: time.TimeOnly, NoColor: !color}))
+}

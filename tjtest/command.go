@@ -21,7 +21,7 @@ func (t *T) Command(args ...string) *CommandResult {
 func (t *T) CommandWithInput(stdin string, args ...string) *CommandResult {
 	t.Helper()
 	var out, errOut strings.Builder
-	code := t.App.RunCommand(t.Context(), args, strings.NewReader(stdin), &out, &errOut)
+	code := t.app.RunCommand(t.Context(), args, strings.NewReader(stdin), &out, &errOut)
 	return &CommandResult{Args: args, Code: code, Stdout: out.String(), Stderr: errOut.String(), t: t.T}
 }
 
