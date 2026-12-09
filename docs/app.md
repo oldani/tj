@@ -1,0 +1,97 @@
+# The app
+
+```go
+// main.go
+//go:embed all:web/dist
+var dist embed.FS
+
+func main() {
+	tj.New(settings.New).
+		Services(services.New).
+		Migrations(db.Migrations).
+		Routes(routes.Register).
+		Commands(commands.SetPassword()).
+		Jobs(jobs.All...).
+		Schedule(jobs.Schedule...).
+		Frontend(dist).
+		Run()
+}
+```
+
+The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create`,
+`queue work|failed|retry|forget|clear|schedule`, `version` and the
+app's [commands](commands.md). Migrations run only with an
+explicit `migrate up`.
+
+tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
+`tj_job_schedules`, `tj_sessions` and `tj_tls_certs`. Their migrations ship inside tj, apply
+before yours on `migrate up`, are recorded in `tj_db_version` and show as
+`tj/…` in `migrate status`. They only go forward; `migrate down` rolls back
+your migrations only. After upgrading tj, `serve` and `queue work` refuse to
+start until `migrate up` has applied any new tj migrations. Don't edit these
+tables or name your own with a `tj_` prefix.
+
+## Settings
+
+```go
+type Settings struct {
+	tj.Settings
+	AppName string
+}
+
+func New(mode tj.Mode) Settings {
+	return Settings{Settings: tj.Defaults(), AppName: tj.EnvOr("APP_NAME", "shop")}
+}
+
+func Get(c context.Context) *Settings { return tj.SettingsOf[Settings](c) }
+```
+
+`tj.Env("X")` is required, `tj.EnvOr("X", def)` optional; every missing variable is
+reported at once at boot. From the environment: `SECRET_KEY` (≥ 32 chars; HKDF
+subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`
+(required by `serve`; `.example.com` matches subdomains, `*` any), `TRUSTED_PROXIES`,
+`CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`, `WORKERS` ([workers](jobs.md#workers)
+`serve` runs; 0) and `QUEUES` (priority order; every queue). Everything else
+(TTLs, limits, timeouts, CSP, log level) is a field set in code.
+
+## Services
+
+Shared dependencies (API clients, SDKs, in-process state) are built once at boot
+and read from any request or command context. The environment feeds settings,
+and settings feed services: the constructor never reads the environment.
+
+```go
+// settings: StripeKey: tj.EnvOr("STRIPE_KEY", "")  — empty fallback, fail when called
+
+type Services struct {
+	Billing  *billing.Client
+	Geocoder geo.Geocoder // an interface only with two implementations or a fake
+}
+
+func New(ctx context.Context) (*Services, error) {
+	s := settings.Get(ctx) // the pool, disk and logger are on ctx too
+	hc := &http.Client{Timeout: 10 * time.Second}
+	return &Services{
+		Billing:  billing.NewClient(hc, s.StripeKey),
+		Geocoder: geo.NewMapbox(hc, s.MapboxToken),
+	}, nil
+}
+
+func From(c context.Context) *Services { return tj.ServicesOf[Services](c) }
+
+// in a handler: services.From(c).Billing.Charge(c, 2000)
+```
+
+- Keep `New` cheap (no network calls): it runs for every command and test.
+- If `*Services` has `Close() error`, it runs on shutdown, after requests drain
+  and before the pool closes.
+- Imports go one way: handlers/commands → domain packages → `services` →
+  `billing`, `geo`, …. Integration packages never import `services`; if they
+  need each other, pass one into the other's constructor in `New`.
+- One instance is shared by every goroutine: fields must be safe for concurrent
+  use, and per-request values (user, locale) stay on the context.
+- Stateless domain logic is plain functions taking `ctx`, not a field.
+- [Tests](testing.md): each `tjtest.New(t)` builds its own services, so a parallel test can
+  swap a field before its first request:
+  `services.From(tt.Ctx).Geocoder = fakeGeocoder{}`, or point a client at an
+  `httptest.Server`.

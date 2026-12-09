@@ -6,9 +6,18 @@ The Solid frontend lives in `web/`; read `web/AGENTS.md` before touching it.
 Its components come from ui-sdk; load the skill in `.agents/skills/ui-sdk` before building UI.
 [[- end]]
 
-Read tj's README for the version in `go.mod` before writing Go code:
-`$(go list -m -f '{{.Dir}}' github.com/oldani/tj)/README.md`. It covers settings,
-services, middleware, handlers, input binding, uploads, data, auth, storage, jobs and tests.
+tj's docs for the version in `go.mod` are in
+`$(go list -m -f '{{.Dir}}' github.com/oldani/tj)/docs/`. Before writing Go code, read
+the doc for what you're touching:
+
+| Touching | Read |
+|---|---|
+| `main.go`, `settings/`, `services/` | `app.md` |
+| `routes/`, `handlers/`: middleware, responses, errors, input, uploads | `http.md` |
+| `db/`, auth, file storage | `data.md` |
+| `jobs/` | `jobs.md` |
+| `commands/` | `commands.md` |
+| `tests/` | `testing.md` |
 
 ## Commands
 
