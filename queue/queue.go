@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/internal/jobs"
 )
 
@@ -92,8 +90,6 @@ func (j *Job[A]) Cron(spec string, args A) *Periodic { return jobs.Cron(j, spec,
 type Attempt = jobs.Attempt
 
 func AttemptOf(ctx context.Context) (Attempt, bool) { return jobs.AttemptOf(ctx) }
-
-func Log(ctx context.Context) *slog.Logger { return core.Logger(ctx) }
 
 func Release(delay time.Duration) error { return jobs.Release(delay) }
 

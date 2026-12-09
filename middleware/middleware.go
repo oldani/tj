@@ -33,7 +33,7 @@ func Recover(c *gin.Context) {
 		} else {
 			err = fmt.Errorf("panic: %v", p)
 		}
-		api.Log(c).ErrorContext(c, "panic", "err", err, "method", c.Request.Method, "path", c.Request.URL.Path,
+		core.Logger(c).ErrorContext(c, "panic", "err", err, "method", c.Request.Method, "path", c.Request.URL.Path,
 			"stack", string(debug.Stack()))
 		if !c.Writer.Written() {
 			api.Abort(http.StatusInternalServerError, "Server error.").Render(c)

@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/storage"
 )
@@ -138,7 +139,7 @@ func errorAt(err error, at string) Response {
 			return
 		}
 		if reportable(err) {
-			Log(c).ErrorContext(c, "server error", "err", err, "type", errorType(err), "location", at,
+			core.Logger(c).ErrorContext(c, "server error", "err", err, "type", errorType(err), "location", at,
 				"method", c.Request.Method, "path", c.Request.URL.Path)
 		}
 		sc, _ := errors.AsType[statusError](err)

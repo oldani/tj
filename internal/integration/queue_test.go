@@ -58,7 +58,7 @@ var (
 	}, queue.Options{Timeout: 50 * time.Millisecond})
 
 	blocking = queue.Define("blocking", func(ctx context.Context, _ struct{}) error {
-		queue.Log(ctx).Info("blocking")
+		tj.Log(ctx).Info("blocking")
 		_ = note(context.WithoutCancel(ctx), "started")
 		<-ctx.Done()
 		return ctx.Err()

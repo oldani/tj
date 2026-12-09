@@ -385,7 +385,7 @@ jobs.PruneSessions.Dispatch(c, struct{}{})
   `attempt` and `err`. A retry is a WARN line, a success INFO. `OnFail` returns a
   copy of the definition, so chain it where you declare the job.
 - **Inside a job** (and its `OnFail`), `ctx` carries the settings, pool,
-  storage and services. `queue.Log(ctx)` is a logger tagged with the job, and
+  storage and services. `tj.Log(ctx)` is a logger tagged with the job, and
   `queue.AttemptOf(ctx)` gives its `ID`, `Job` name, `Queue` and attempt
   `Number`. The job ID makes a good idempotency key.
 - **Crashes:** a running job holds a one-minute lease that its worker renews; if

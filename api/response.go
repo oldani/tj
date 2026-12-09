@@ -1,10 +1,8 @@
 package api
 
 import (
-	"context"
 	"encoding/json/v2"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"slices"
 
@@ -57,8 +55,6 @@ func Download(key, name string) Response {
 	})
 }
 
-func Log(c context.Context) *slog.Logger { return core.Logger(c) }
-
 type message struct {
 	Message string `json:"message"`
 }
@@ -66,7 +62,7 @@ type message struct {
 func writeJSON(c *gin.Context, status int, v any) {
 	data, err := json.Marshal(v, json.Deterministic(true))
 	if err != nil {
-		Log(c).ErrorContext(c, "encode response", "err", err)
+		core.Logger(c).ErrorContext(c, "encode response", "err", err)
 		_ = c.Error(err)
 		status, data = http.StatusInternalServerError, []byte(`{"message":"`+serverError+`"}`)
 	}
