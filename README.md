@@ -574,10 +574,17 @@ tt.AssertReportedWhere(func(err *net.OpError) bool { return err.Op == "dial" }) 
 go run ./cmd/tj lint                              # lint (same checks as apps)
 go tool golangci-lint fmt ./...                   # gofumpt + goimports
 go test -short ./...                              # everything that doesn't need Docker
-go test ./tests/                                  # library against postgres:19 (Docker)
+go test ./tests/                                  # tj as apps use it, against postgres:19 (Docker)
 go test -run TestE2E ./cmd/tj                     # tj new → lint → fmt → go test → build
 TJ_REPLACE=$PWD go run ./cmd/tj new example.com/x # scaffold against this checkout
 ```
+
+Tests live in `tests/` and use tj the way an app does: `tj.New`, routes,
+commands and jobs, checked through responses, exit codes, logs and the
+database. Tests that need Postgres use `tjtest.New` and are skipped with
+`-short`; the rest boot an app without a database. Two kinds of tests stay
+next to their code because they can't be reached that way: the job lease races
+in `internal/jobs` and the `tj` CLI in `cmd/tj`.
 
 The project template lives in `cmd/tj/template` (`*.tmpl` files use `[[ ]]`
 delimiters).
