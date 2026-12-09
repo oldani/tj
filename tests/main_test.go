@@ -105,6 +105,9 @@ func routes(ctx context.Context, root *Router) {
 		return OK(map[string]string{"greeting": tj.ServicesOf[services](c).Greeter.Greet(c.Param("name"))})
 	})
 	r.POST("/posts", createPostHandler)
+	r.GET("/exact", func(*gin.Context) Response {
+		return ResponseFunc(func(c *gin.Context) { c.Data(http.StatusOK, "application/json", exactBody) })
+	})
 	r.GET("/empty", func(c *gin.Context) Response {
 		var none []string
 		return OK(map[string]any{"items": none})

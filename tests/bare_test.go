@@ -86,7 +86,11 @@ func (b *bare) do(ctx context.Context, method, target, ctype string, body []byte
 		req.Header.Set("Content-Type", ctype)
 	}
 	for i := 0; i+1 < len(header); i += 2 {
-		req.Header.Set(header[i], header[i+1])
+		if header[i] == "Host" {
+			req.Host = header[i+1]
+		} else {
+			req.Header.Set(header[i], header[i+1])
+		}
 	}
 	w := httptest.NewRecorder()
 	b.h.ServeHTTP(w, req)

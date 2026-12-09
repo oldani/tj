@@ -226,6 +226,18 @@ func TestSPA(t *testing.T) {
 	if string(res.Body) != "console.log('identity')" || res.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("identity asset: %q", res.Body)
 	}
+	for accept, want := range map[string]string{
+		"GZIP, BR":            "brotli-bytes",
+		"gzip, br; q=0":       "gzip-bytes",
+		"br;q=0.000, gzip":    "gzip-bytes",
+		"br;q=0.5":            "brotli-bytes",
+		"deflate, zstd;q=0.5": "console.log('identity')",
+		"br;q=0, gzip;q=0.0":  "console.log('identity')",
+	} {
+		if got := string(get("/assets/app-123.js", "Accept-Encoding", accept).Body); got != want {
+			t.Errorf("Accept-Encoding %q: %q, want %q", accept, got, want)
+		}
+	}
 
 	if cc := get("/favicon.svg").Header.Get("Cache-Control"); cc != "no-cache" {
 		t.Fatalf("favicon Cache-Control = %q", cc)
