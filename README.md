@@ -574,7 +574,7 @@ tt.AssertReportedWhere(func(err *net.OpError) bool { return err.Op == "dial" }) 
 go run ./cmd/tj lint                              # lint (same checks as apps)
 go tool golangci-lint fmt ./...                   # gofumpt + goimports
 go test -short ./...                              # unit tests
-go test ./internal/integration/                   # library against postgres:19 (Docker)
+go test ./tests/                                  # library against postgres:19 (Docker)
 go test -run TestE2E ./cmd/tj                     # tj new → lint → fmt → go test → build
 TJ_REPLACE=$PWD go run ./cmd/tj new example.com/x # scaffold against this checkout
 ```

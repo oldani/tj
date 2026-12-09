@@ -1,4 +1,4 @@
-package integration_test
+package tests
 
 import (
 	"context"
@@ -40,7 +40,7 @@ func newSettings(tj.Mode) settings {
 	return settings{Settings: tj.Defaults(), Greeting: "hello"}
 }
 
-var migrations = os.DirFS(filepath.Join("..", "..", "cmd", "tj", "template", "db", "migrations"))
+var migrations = os.DirFS(filepath.Join("..", "cmd", "tj", "template", "db", "migrations"))
 
 var frontend = fstest.MapFS{
 	"index.html":           {Data: []byte("<!doctype html><title>app</title>")},
