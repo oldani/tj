@@ -90,26 +90,27 @@ func CheckName(what, name string) error {
 }
 
 type Registry struct {
-	defs     map[string]Definition
+	defs     map[string]*Def
 	schedule []*Periodic
 }
 
-func NewRegistry() *Registry { return &Registry{defs: map[string]Definition{}} }
+func NewRegistry() *Registry { return &Registry{defs: map[string]*Def{}} }
 
 func (r *Registry) Add(d Definition) error {
-	if prev, ok := r.defs[d.Name()]; ok {
-		if prev == d {
+	def := d.definition()
+	if prev, ok := r.defs[def.name]; ok {
+		if prev == def {
 			return nil
 		}
-		return fmt.Errorf("two jobs are named %q", d.Name())
+		return fmt.Errorf("two jobs are named %q", def.name)
 	}
-	r.defs[d.Name()] = d
+	r.defs[def.name] = def
 	return nil
 }
 
 func (r *Registry) AddSchedule(p *Periodic) error {
 	for _, prev := range r.schedule {
-		if prev.String() == p.String() {
+		if prev.key() == p.key() {
 			return fmt.Errorf("%s is scheduled twice", p)
 		}
 	}
@@ -120,7 +121,10 @@ func (r *Registry) AddSchedule(p *Periodic) error {
 	return nil
 }
 
-func (r *Registry) Has(d Definition) bool { return r.defs[d.Name()] == d }
+func (r *Registry) Has(d Definition) bool {
+	def := d.definition()
+	return r.defs[def.name] == def
+}
 
 func (r *Registry) Len() int { return len(r.defs) }
 
@@ -128,10 +132,7 @@ func (r *Registry) Schedule() []*Periodic { return r.schedule }
 
 func (r *Registry) lookup(name string) (*Def, bool) {
 	d, ok := r.defs[name]
-	if !ok {
-		return nil, false
-	}
-	return d.definition(), true
+	return d, ok
 }
 
 type registryKey struct{}

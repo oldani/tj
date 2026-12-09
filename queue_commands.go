@@ -152,9 +152,13 @@ func forgetFailed(ctx context.Context, cmd *cli.Command) error {
 	var err error
 	switch {
 	case cmd.IsSet("older-than"):
-		n, err = jobs.ForgetOlder(ctx, cmd.Duration("older-than"))
+		age := cmd.Duration("older-than")
+		if age <= 0 {
+			return UsageError("--older-than needs a positive duration, like 24h; use --all to delete every failed job")
+		}
+		n, err = jobs.ForgetOlder(ctx, age)
 	case cmd.Bool("all"):
-		n, err = jobs.ForgetOlder(ctx, 0)
+		n, err = jobs.ForgetAll(ctx)
 	default:
 		var ids []uuid.UUID
 		if ids, err = jobIDs(args); err != nil {

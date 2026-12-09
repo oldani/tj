@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"iter"
 	"time"
 
@@ -47,7 +48,14 @@ func Forget(ctx context.Context, ids ...uuid.UUID) (int64, error) {
 }
 
 func ForgetOlder(ctx context.Context, age time.Duration) (int64, error) {
-	return pg.Exec(ctx, `DELETE FROM failed_jobs WHERE failed_at <= now() - $1::interval`, max(age, 0))
+	if age <= 0 {
+		return 0, fmt.Errorf("queue: forget jobs older than %s: the age must be positive", age)
+	}
+	return pg.Exec(ctx, `DELETE FROM failed_jobs WHERE failed_at <= now() - $1::interval`, age)
+}
+
+func ForgetAll(ctx context.Context) (int64, error) {
+	return pg.Exec(ctx, `DELETE FROM failed_jobs`)
 }
 
 func Clear(ctx context.Context, queue string) (int64, error) {

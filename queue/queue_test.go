@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/oldani/tj/internal/jobs"
 )
 
 func TestDefineRejects(t *testing.T) {
@@ -22,6 +24,23 @@ func TestDefineRejects(t *testing.T) {
 			}()
 			define()
 		}()
+	}
+}
+
+func TestRegisteringAJobValueMatchesItsPointer(t *testing.T) {
+	j := Define("welcome", func(context.Context, struct{}) error { return nil })
+	r := jobs.NewRegistry()
+	if err := r.Add(*j); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Add(j); err != nil {
+		t.Fatalf("adding the pointer after the value: %v", err)
+	}
+	if !r.Has(j) || !r.Has(*j) {
+		t.Fatal("a registered job is reported as unregistered")
+	}
+	if failing := j.OnFail(func(context.Context, struct{}, error) error { return nil }); r.Has(failing) || r.Add(failing) == nil {
+		t.Fatal("an OnFail copy counts as the registered job")
 	}
 }
 

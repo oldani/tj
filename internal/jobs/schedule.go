@@ -99,19 +99,24 @@ type NextRun struct {
 }
 
 func NextRuns(ctx context.Context, entries []*Periodic) ([]NextRun, error) {
-	rows, err := pg.Select[scheduleState](ctx, `SELECT name, last_run_at, created_at FROM job_schedules`)
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.key()
+	}
+	rows, err := pg.Select[scheduleState](ctx, `SELECT name, last_run_at, created_at FROM job_schedules WHERE name = ANY($1)`, keys)
 	if err != nil {
 		return nil, err
+	}
+	known := make(map[string]scheduleState, len(rows))
+	for _, r := range rows {
+		known[r.Name] = r
 	}
 	now := time.Now()
 	out := make([]NextRun, len(entries))
 	for i, e := range entries {
 		out[i] = NextRun{Schedule: e}
 		from := now
-		for _, r := range rows {
-			if r.Name != e.key() {
-				continue
-			}
+		if r, ok := known[keys[i]]; ok {
 			from = r.CreatedAt
 			if r.LastRunAt != nil {
 				from, out[i].Last = *r.LastRunAt, *r.LastRunAt
@@ -193,7 +198,7 @@ func enqueue(ctx context.Context, log *slog.Logger, e *Periodic, due, now time.T
 		}
 		id, err := insert(ctx, e.job.Name(), e.job.definition().opts.Queue, e.payload, 0)
 		if err == nil {
-			log.Info("scheduled job queued", "schedule", e.String(), "job_id", id.String())
+			log.Info("scheduled job queued", "schedule", e.key(), "job_id", id.String())
 		}
 		return err
 	})

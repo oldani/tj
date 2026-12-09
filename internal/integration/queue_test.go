@@ -18,7 +18,7 @@ import (
 	"github.com/oldani/tj/tjtest"
 )
 
-var testJobs = []queue.Definition{record, flaky, doomed, panicky, waiting, slow, blocking, pointer, parent}
+var testJobs = []queue.Definition{record, flaky, doomed, panicky, waiting, slow, blocking, pointer, parent, anything}
 
 var testSchedule = []*queue.Periodic{tick.Cron("0 3 * * *", struct{}{}), record.Every(time.Hour, named{Name: "hourly"})}
 
@@ -72,6 +72,15 @@ var (
 	})
 
 	tick = queue.Define("tick", func(ctx context.Context, _ struct{}) error { return note(ctx, "tick") })
+
+	anything = queue.Define("anything", func(ctx context.Context, a any) error {
+		if a == nil {
+			return queue.Fail(errors.New("nil args"))
+		}
+		return note(ctx, fmt.Sprint(a))
+	}).OnFail(func(ctx context.Context, a any, err error) error {
+		return note(ctx, fmt.Sprintf("failed %v: %v", a, err))
+	})
 
 	unregistered = queue.Define("unregistered", func(context.Context, struct{}) error { return nil })
 )
@@ -177,6 +186,16 @@ func TestOneShotWorkerReportsClaimErrors(t *testing.T) {
 	tt.AssertReportedWhere(func(err error) bool { return strings.Contains(err.Error(), "queue: claim jobs") })
 }
 
+func TestNullArgsReachTheHandlerAndOnFail(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	dispatch(tt, anything, nil)
+	dispatch(tt, anything, any("x"))
+	tt.RunJobs()
+	tt.AssertReportedWhere(func(err error) bool { return err.Error() == "nil args" })
+	assertEvents(tt, "failed <nil>: nil args", "x")
+}
+
 func TestRetriesThenSucceeds(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t)
@@ -218,6 +237,13 @@ func TestFailedJobs(t *testing.T) {
 		tt.Command(append([]string{"queue", "forget"}, args...)...).AssertExitCode(2)
 	}
 	tt.Command("queue", "forget", "--older-than", "1h").AssertSuccessful().AssertErrorOutputContains("deleted 0 failed jobs")
+	before := tjtest.Get[int](tt, `SELECT count(*) FROM failed_jobs`)
+	for _, age := range []string{"--older-than=-1h", "--older-than=0s"} {
+		tt.Command("queue", "forget", age).AssertExitCode(2)
+	}
+	if after := tjtest.Get[int](tt, `SELECT count(*) FROM failed_jobs`); before == 0 || after != before {
+		t.Fatalf("failed jobs %d → %d after rejected --older-than", before, after)
+	}
 	tt.Command("queue", "retry", "all").AssertSuccessful().AssertErrorOutputContains("queued 1 jobs again")
 	tt.RunJobs()
 	failed := tjtest.Get[[]uuid.UUID](tt, `SELECT array_agg(id) FROM failed_jobs`)

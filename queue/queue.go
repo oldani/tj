@@ -39,13 +39,13 @@ func Define[A any](name string, handle func(ctx context.Context, args A) error, 
 	}
 	d, err := jobs.NewDef(name, o,
 		func(payload []byte) (any, error) {
-			var a A
-			if err := json.Unmarshal(payload, &a); err != nil {
+			a := new(A)
+			if err := json.Unmarshal(payload, a); err != nil {
 				return nil, fmt.Errorf("queue: decode %s: %w", name, err)
 			}
 			return a, nil
 		},
-		func(ctx context.Context, args any) error { return handle(ctx, args.(A)) })
+		func(ctx context.Context, args any) error { return handle(ctx, *args.(*A)) })
 	if err != nil {
 		panic(fmt.Sprintf("queue: Define(%q): %v", name, err))
 	}
@@ -54,7 +54,7 @@ func Define[A any](name string, handle func(ctx context.Context, args A) error, 
 
 func (j *Job[A]) OnFail(fn func(ctx context.Context, args A, err error) error) *Job[A] {
 	return &Job[A]{jobs.WithOnFail(j.def, func(ctx context.Context, args any, err error) error {
-		return fn(ctx, args.(A), err)
+		return fn(ctx, *args.(*A), err)
 	})}
 }
 
