@@ -82,8 +82,6 @@ func ServicesOf[T any](ctx context.Context) *T {
 	return s
 }
 
-// Log returns the logger on ctx: tagged with the request in a handler and with
-// the job inside a job. It falls back to slog.Default.
 func Log(ctx context.Context) *slog.Logger { return core.Logger(ctx) }
 
 func (a *App) Routes(fn func(ctx context.Context, r *api.Router)) *App {
