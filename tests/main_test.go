@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -120,6 +121,38 @@ func routes(ctx context.Context, root *Router) {
 		return NoContent()
 	})
 	r.GET("/boom", func(*gin.Context) Response { panic("boom") })
+	r.GET("/feed", func(c *gin.Context) Response {
+		n, _ := strconv.Atoi(c.Query("n"))
+		return Stream(func(s *EventStream) error {
+			for i := 1; i <= n; i++ {
+				data := map[string]any{"n": i, "greeting": tj.SettingsOf[settings](s).Greeting}
+				if err := s.Send(Event{ID: strconv.Itoa(i), Name: "tick", Data: data}); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	})
+	r.GET("/feed/slow", func(c *gin.Context) Response {
+		<-c.Done()
+		return NoContent()
+	})
+	r.GET("/feed/abort", func(*gin.Context) Response {
+		return Stream(func(s *EventStream) error {
+			if err := s.Send(Event{Name: "tick"}); err != nil {
+				return err
+			}
+			panic(http.ErrAbortHandler)
+		})
+	})
+	r.GET("/feed/broken", func(*gin.Context) Response {
+		return Stream(func(s *EventStream) error {
+			if err := s.Send(Event{Name: "tick"}); err != nil {
+				return err
+			}
+			return errFeedBroken
+		})
+	})
 	r.POST("/upload", upload)
 	big := r.Group("/big", Limit(Limits{Body: 3 << 20, Upload: 3 << 20, Files: 3}))
 	big.POST("/upload", upload)
@@ -188,6 +221,15 @@ func routes(ctx context.Context, root *Router) {
 		return OK(map[string]string{"id": auth.UserID(c).String()})
 	})
 	authed.POST("/me/touch", func(*gin.Context) Response { return NoContent() })
+	authed.GET("/me/feed", func(*gin.Context) Response {
+		return Stream(func(s *EventStream) error {
+			if err := s.Send(Event{Name: "me", Data: map[string]string{"id": auth.UserID(s).String()}}); err != nil {
+				return err
+			}
+			<-s.Done()
+			return nil
+		})
+	})
 }
 
 func ctx(t *tjtest.T) context.Context { return t.Ctx }

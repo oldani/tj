@@ -33,7 +33,7 @@ open http://localhost:5173
 | Doc | Covers |
 |---|---|
 | [App](docs/app.md) | `main.go` wiring, the binary's commands, tj's tables, settings, services |
-| [HTTP and handlers](docs/http.md) | middleware, body limits, responses, errors, input binding and validation, uploads |
+| [HTTP and handlers](docs/http.md) | middleware, body limits, responses, errors, input binding and validation, uploads, server-sent events |
 | [Data, auth and storage](docs/data.md) | `tj/pg`, sessions and tokens, `tj/storage` |
 | [Jobs](docs/jobs.md) | defining and dispatching jobs, workers, the schedule |
 | [Commands](docs/commands.md) | app CLI commands: output, exit status, signals |

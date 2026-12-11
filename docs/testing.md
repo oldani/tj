@@ -29,6 +29,18 @@ tt.RunJobs().AssertNothingReported()
 `AssertValid()` with no fields means no validation errors at all.
 `AssertJSONPath` reads a dot path (`items.0.id`) and compares by JSON value.
 
+`tt.Client.Stream(path)` opens a `Stream` route and fails unless it answers a
+200 event stream; check other statuses with `Get`. `Next()` waits up to 5s for
+the next event (`ID`, `Name`, raw `Data`, then `JSON(&v)` or
+`AssertJSONPath`), and `AssertEnded()` waits for the server to end the stream.
+The stream closes when the test ends:
+
+```go
+s := tt.Client.LoginAs(id).Stream("/api/orders/" + orderID + "/feed")
+s.Next().AssertJSONPath("status", "paid")
+s.AssertEnded()
+```
+
 `tt.Command(args...)` runs an app command in the test's process, on its
 database and services (register the commands in the `app` given to `Main`);
 `tt.CommandWithInput(stdin, args...)` feeds standard input:

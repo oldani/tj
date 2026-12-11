@@ -50,6 +50,7 @@ type Settings struct {
 	ReadHeaderTimeout time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
+	StreamHeartbeat   time.Duration
 }
 
 func (s *Settings) TJ() *Settings { return s }

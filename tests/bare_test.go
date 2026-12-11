@@ -57,11 +57,16 @@ func (b *bare) Logs() string {
 
 func serveBare(t *testing.T, routes func(ctx context.Context, r *api.Router)) *bare {
 	t.Helper()
+	return serveBareWith(t, nil, routes)
+}
+
+func serveBareWith(t *testing.T, configure func(*tj.Settings), routes func(ctx context.Context, r *api.Router)) *bare {
+	t.Helper()
 	app := bareApp(t)
 	if routes != nil {
 		app.Routes(routes)
 	}
-	inst, err := app.Boot(t.Context(), tj.ModeTest, nil)
+	inst, err := app.Boot(t.Context(), tj.ModeTest, configure)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package tjtest
 
 import (
 	"bytes"
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
@@ -96,21 +97,7 @@ func (c *Client) Do(method, path string, body any) *Response {
 		}
 		r, ctype = bytes.NewReader(data), "application/json"
 	}
-	req, err := http.NewRequestWithContext(c.t.Context(), method, c.t.URL+path, r)
-	if err != nil {
-		c.t.Fatalf("tjtest: %v", err)
-	}
-	req.Header.Set("Accept", "application/json")
-	if ctype != "" {
-		req.Header.Set("Content-Type", ctype)
-	}
-	if c.bearer != "" {
-		req.Header.Set("Authorization", "Bearer "+c.bearer)
-	}
-	for k, v := range c.Header {
-		req.Header[k] = v
-	}
-	res, err := c.http.Do(req)
+	res, err := c.http.Do(c.newRequest(c.t.Context(), method, path, r, "application/json", ctype))
 	if err != nil {
 		c.t.Fatalf("tjtest: %s %s: %v", method, path, err)
 	}
@@ -120,6 +107,25 @@ func (c *Client) Do(method, path string, body any) *Response {
 		c.t.Fatalf("tjtest: read body: %v", err)
 	}
 	return &Response{Response: res, Body: data, t: c.t.T}
+}
+
+func (c *Client) newRequest(ctx context.Context, method, path string, body io.Reader, accept, ctype string) *http.Request {
+	c.t.Helper()
+	req, err := http.NewRequestWithContext(ctx, method, c.t.URL+path, body)
+	if err != nil {
+		c.t.Fatalf("tjtest: %v", err)
+	}
+	req.Header.Set("Accept", accept)
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	if c.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+c.bearer)
+	}
+	for k, v := range c.Header {
+		req.Header[k] = v
+	}
+	return req
 }
 
 type Response struct {

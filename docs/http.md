@@ -191,3 +191,61 @@ key, err := in.Avatar.Store(c, "avatars") // "avatars/<uuidv7>.png"
 - `Store(c, dir)` writes under a random UUIDv7 name with the sniffed
   extension, so `File`/`Download` serve the right Content-Type; `StoreAs(c, key)`
   picks the key. Both refuse files over `MaxUploadSize` (413).
+
+## Streaming (server-sent events)
+
+`Stream` holds the response open and sends
+[server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events).
+Check everything that can fail with a status before you return it; once the
+stream starts, the status is 200:
+
+```go
+func Feed(c *gin.Context) Response {
+	id, res := ParamUUID(c, "id")
+	if res != nil {
+		return res
+	}
+	order, err := db.FindOrder(c, id)
+	if err != nil {
+		return Error(err) // 404 before the stream starts
+	}
+	return Stream(func(s *EventStream) error {
+		updates := services.From(s).Orders.Watch(order.ID)
+		defer updates.Close()
+		for {
+			select {
+			case u, ok := <-updates.C:
+				if !ok {
+					return nil // the watch ended
+				}
+				if err := s.Send(Event{ID: u.Version, Name: "order", Data: u}); err != nil {
+					return err // the client is gone
+				}
+			case <-s.Done():
+				return nil
+			}
+		}
+	})
+}
+```
+
+- `s` is the context for everything the stream does. It carries the request's
+  settings, pool, services and user (`auth.UserID(s)`), and is done when the
+  client disconnects or the server begins shutting down. Use `s` rather than
+  `c` as the context, because `c` ignores shutdown.
+- `Data` is encoded as JSON on one `data:` line (`nil` → `null`, so
+  `EventSource` still delivers it). `Name` sets `event:` (default `message`),
+  `ID` sets `id:` (the browser sends it back as `Last-Event-ID` when it
+  reconnects: `c.GetHeader("Last-Event-ID")`), and `Retry` sets the
+  reconnection delay. An ID or name with a line break is an error.
+- `Send` is safe from several goroutines and flushes each event. A comment line
+  goes out after `StreamHeartbeat` (15s) without events, so proxies don't close
+  an idle stream.
+- On shutdown, `s` is done and the stream ends right away instead of holding
+  up `ShutdownTimeout`; `EventSource` reconnects to the next server.
+- An error `fn` returns is logged like `Error` (5xx only, with the file and
+  line that called `Stream`) unless the stream had already ended.
+- Browsers reconnect a stream that ends. To make an `EventSource` stop, answer
+  something other than a 200 stream (`NoContent()`) or close it on the client.
+- The browser's `EventSource` sends cookies but no `Authorization` header;
+  token clients read the stream with `fetch`.

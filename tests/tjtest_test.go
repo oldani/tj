@@ -46,6 +46,16 @@ var assertionCases = []struct {
 	{"invalid_without_errors", func(tt *tjtest.T) { tt.Client.Get("/api/exact").AssertInvalid() }, false},
 	{"invalid_message", func(tt *tjtest.T) { invalidPost(tt).AssertInvalidMessage("title", "greater than 10 characters") }, true},
 	{"invalid_message_mismatch", func(tt *tjtest.T) { invalidPost(tt).AssertInvalidMessage("title", "is required") }, false},
+
+	{"stream_ended", func(tt *tjtest.T) { tt.Client.Stream("/api/feed?n=0").AssertEnded() }, true},
+	{"stream_ended_with_events_left", func(tt *tjtest.T) { tt.Client.Stream("/api/feed?n=1").AssertEnded() }, false},
+	{"stream_broken_is_not_ended", func(tt *tjtest.T) {
+		s := tt.Client.Stream("/api/feed/abort")
+		s.Next()
+		s.AssertEnded()
+	}, false},
+	{"stream_not_a_stream", func(tt *tjtest.T) { tt.Client.Stream("/api/exact") }, false},
+	{"stream_never_answers", func(tt *tjtest.T) { tt.Client.Stream("/api/feed/slow") }, false},
 }
 
 func TestAssertionsFixture(t *testing.T) {

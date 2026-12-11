@@ -57,6 +57,7 @@ func Defaults() Settings {
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		ShutdownTimeout:   15 * time.Second,
+		StreamHeartbeat:   15 * time.Second,
 	}
 }
 

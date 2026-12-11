@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/acme/autocert"
 
+	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/internal/jobs"
 	"github.com/oldani/tj/pg"
 )
@@ -29,16 +30,21 @@ func (i *Instance) serve(ctx context.Context) error {
 		return err
 	}
 	defer i.Close()
+	draining, drain := context.WithCancel(context.Background())
+	defer drain()
 	log := i.Logger
 
 	newServer := func(addr string, h http.Handler) *http.Server {
-		return &http.Server{
+		srv := &http.Server{
 			Addr:              addr,
 			Handler:           h,
 			ReadHeaderTimeout: s.ReadHeaderTimeout,
 			IdleTimeout:       s.IdleTimeout,
 			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
+			BaseContext:       func(net.Listener) context.Context { return core.WithDraining(context.Background(), draining) },
 		}
+		srv.RegisterOnShutdown(drain)
+		return srv
 	}
 	var servers []*http.Server
 	if s.TLS() {

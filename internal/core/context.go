@@ -18,6 +18,7 @@ type (
 	servicesKey struct{}
 	loggerKey   struct{}
 	userKey     struct{}
+	drainingKey struct{}
 )
 
 func WithSettings(ctx context.Context, app Provider) context.Context {
@@ -85,6 +86,15 @@ func Logger(ctx context.Context) *slog.Logger {
 		return l
 	}
 	return slog.Default()
+}
+
+func WithDraining(ctx, draining context.Context) context.Context {
+	return context.WithValue(ctx, drainingKey{}, draining)
+}
+
+func Draining(ctx context.Context) context.Context {
+	d, _ := ctx.Value(drainingKey{}).(context.Context)
+	return d
 }
 
 func WithUserID(ctx context.Context, id uuid.UUID) context.Context {
