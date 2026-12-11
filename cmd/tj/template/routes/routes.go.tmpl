@@ -15,6 +15,7 @@ func Register(ctx context.Context, r *api.Router) {
 	s := settings.Get(ctx)
 
 	r.Use(
+		middleware.RequestID,
 		middleware.Recover,
 		middleware.AccessLog,
 		middleware.TrustedHosts(s.HostAllowlist()),

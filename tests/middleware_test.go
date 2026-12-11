@@ -2,7 +2,9 @@ package tests
 
 import (
 	"context"
+	"errors"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -64,5 +66,32 @@ func TestWrappedMiddlewareStopsTheChain(t *testing.T) {
 	}
 	if w := b.get("/ping"); w.Code != http.StatusNoContent || !ran {
 		t.Fatalf("allowed: %d %s, handler ran: %v", w.Code, w.Body, ran)
+	}
+}
+
+func TestRequestIDJoinsLogs(t *testing.T) {
+	b := serveBare(t, func(_ context.Context, r *Router) {
+		r.Use(middleware.RequestID, middleware.AccessLog)
+		r.GET("/items/:id", func(*gin.Context) Response { return Error(errors.New("db down")) })
+	})
+
+	w := b.get("/items/7", "X-Request-ID", "abc-123\n<script>")
+	if got := w.Header().Get("X-Request-ID"); got != "abc-123script" {
+		t.Fatalf("X-Request-ID = %q, want the sanitized client ID", got)
+	}
+	logs := b.Logs()
+	if n := strings.Count(logs, "request_id=abc-123script"); n != 2 {
+		t.Fatalf("request_id on %d lines, want the error and the access line:\n%s", n, logs)
+	}
+	if !strings.Contains(logs, "route=/items/:id") || !strings.Contains(logs, "ip=") {
+		t.Fatalf("access line lacks route or ip:\n%s", logs)
+	}
+
+	id := b.get("/items/8").Header().Get("X-Request-ID")
+	if len(id) != 26 || strings.Count(b.Logs(), "request_id="+id) != 2 {
+		t.Fatalf("generated id %q not on both lines:\n%s", id, b.Logs())
+	}
+	if long := b.get("/items/9", "X-Request-ID", strings.Repeat("a", 300)).Header().Get("X-Request-ID"); len(long) != 128 {
+		t.Fatalf("long id kept %d bytes, want 128", len(long))
 	}
 }

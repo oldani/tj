@@ -83,6 +83,7 @@ type credentials struct {
 func routes(ctx context.Context, root *Router) {
 	s := tj.SettingsOf[settings](ctx)
 	root.Use(
+		middleware.RequestID,
 		middleware.Recover,
 		middleware.AccessLog,
 		middleware.TrustedHosts(s.HostAllowlist()),

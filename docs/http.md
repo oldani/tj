@@ -3,9 +3,9 @@
 ## Middleware and limits
 
 Middleware is yours: `routes.Register(ctx, r)` wires `tj/middleware` on the root
-router — recover → access log → trusted hosts → security headers → CORS → CSRF;
-add your own with `r.Use` or on a group, as a `gin.HandlerFunc` or an
-`api.Handler` passed through `Wrap` (returning a response stops the chain,
+router — request ID → recover → access log → trusted hosts → security headers →
+CORS → CSRF; add your own with `r.Use` or on a group, as a `gin.HandlerFunc` or
+an `api.Handler` passed through `Wrap` (returning a response stops the chain,
 returning nil continues). CSRF covers every route; exempt routes
 that take cross-site form posts (webhooks) by pattern, e.g.
 `middleware.CSRF(s.CORSOrigins, "/hooks/")`. Every unsafe request without a
@@ -87,6 +87,11 @@ return api.Errors{"email": {"That email is already invited."}}               // 
 - Panics are recovered (`middleware.Recover`) and logged as failures with their
   stack. The access log line is INFO, or WARN for 5xx, so each failure has one
   ERROR line.
+- `middleware.RequestID` puts a `request_id` on every log line of a request,
+  so an error joins its access line, and echoes it in `X-Request-ID`. It keeps
+  a client's `X-Request-ID` (letters, digits, `-_.@`, up to 128 bytes) or
+  makes one. The access line also has `route` (the pattern) and `ip`
+  (`TRUSTED_PROXIES` decides when forwarded headers count).
 
 ## Input
 

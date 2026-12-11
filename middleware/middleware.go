@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -43,6 +44,26 @@ func Recover(c *gin.Context) {
 	c.Next()
 }
 
+func RequestID(c *gin.Context) {
+	id := cleanRequestID(c.GetHeader("X-Request-ID"))
+	if id == "" {
+		id = rand.Text()
+	}
+	c.Header("X-Request-ID", id)
+	c.Request = c.Request.WithContext(core.WithLogger(c.Request.Context(), core.Logger(c).With("request_id", id)))
+	c.Next()
+}
+
+func cleanRequestID(id string) string {
+	id = strings.Map(func(r rune) rune {
+		if r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("-_.@", r) {
+			return r
+		}
+		return -1
+	}, id)
+	return id[:min(len(id), 128)]
+}
+
 func AccessLog(c *gin.Context) {
 	start := time.Now()
 	finished := false
@@ -59,9 +80,15 @@ func accessLog(c *gin.Context, start time.Time, finished bool) {
 	attrs := []slog.Attr{
 		slog.String("method", c.Request.Method),
 		slog.String("path", c.Request.URL.Path),
+	}
+	if route := c.FullPath(); route != "" {
+		attrs = append(attrs, slog.String("route", route))
+	}
+	attrs = append(attrs,
 		slog.Int("status", status),
 		slog.Duration("duration", time.Since(start)),
-	}
+		slog.String("ip", c.ClientIP()),
+	)
 	if id, ok := core.UserID(c.Request.Context()); ok {
 		attrs = append(attrs, slog.String("user_id", id.String()))
 	}
