@@ -6,6 +6,14 @@
 current transaction travels on the context; structs match columns by name
 (`CreatedAt` ↔ `created_at`), so models carry only `json` tags.
 
+`Tx` inside a `Tx` is a savepoint. `TxWith(ctx, pg.TxOptions{IsoLevel:
+pg.RepeatableRead}, fn)` sets the isolation level or `AccessMode: pg.ReadOnly`;
+only the outermost transaction can carry options, so `TxWith` with options
+inside a `Tx` returns an error without running `fn`. Under `RepeatableRead` and
+`Serializable`, a concurrent write can fail the transaction; check
+`pg.IsSerializationFailure(err)` (it also matches deadlocks) and retry the
+whole `TxWith`.
+
 ## Auth — `tj/auth`
 
 bcrypt `Hash`/`Check`, `Attempt`, cookie sessions (`Login`/`Logout`; opaque,

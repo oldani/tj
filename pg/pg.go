@@ -20,6 +20,15 @@ var ErrNoRows = pgx.ErrNoRows
 
 type NamedArgs = pgx.NamedArgs
 
+type TxOptions = pgx.TxOptions
+
+const (
+	ReadCommitted  = pgx.ReadCommitted
+	RepeatableRead = pgx.RepeatableRead
+	Serializable   = pgx.Serializable
+	ReadOnly       = pgx.ReadOnly
+)
+
 func Get[T any](ctx context.Context, query string, args ...any) (T, error) {
 	rows, err := core.DB(ctx).Query(ctx, query, args...)
 	if err != nil {
@@ -68,8 +77,21 @@ func Exec(ctx context.Context, query string, args ...any) (int64, error) {
 	return tag.RowsAffected(), err
 }
 
-func Tx(ctx context.Context, fn func(ctx context.Context) error) (err error) {
-	tx, err := core.DB(ctx).Begin(ctx)
+func Tx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return TxWith(ctx, TxOptions{}, fn)
+}
+
+func TxWith(ctx context.Context, opts TxOptions, fn func(ctx context.Context) error) (err error) {
+	var tx pgx.Tx
+	switch db := core.DB(ctx).(type) {
+	case *pgxpool.Pool:
+		tx, err = db.BeginTx(ctx, opts)
+	default:
+		if opts != (TxOptions{}) {
+			return errors.New("pg: transaction options apply only to the outermost transaction")
+		}
+		tx, err = db.Begin(ctx)
+	}
 	if err != nil {
 		return err
 	}
@@ -93,6 +115,11 @@ func Pool(ctx context.Context) *pgxpool.Pool { return core.Pool(ctx) }
 func IsUniqueViolation(err error) bool {
 	var pgErr *pgconn.PgError
 	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
+
+func IsSerializationFailure(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01")
 }
 
 func Connect(ctx context.Context, url string) (*pgxpool.Pool, error) {

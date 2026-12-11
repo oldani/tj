@@ -124,3 +124,49 @@ func TestPgTx(t *testing.T) {
 		t.Fatalf("commit with nested rollback: %v, count %d", err, count())
 	}
 }
+
+func TestPgTxWith(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	c := ctx(tt)
+	id := tt.CreateUser("ada@example.com", "pw-pw-pw-pw")
+
+	err := pg.TxWith(c, pg.TxOptions{IsoLevel: pg.RepeatableRead, AccessMode: pg.ReadOnly}, func(tc context.Context) error {
+		level, err := pg.Get[string](tc, `SHOW transaction_isolation`)
+		if err != nil || level != "repeatable read" {
+			t.Errorf("isolation = %q, %v", level, err)
+		}
+		_, err = pg.Exec(tc, `UPDATE users SET name = 'x' WHERE id = $1`, id)
+		return err
+	})
+	if err == nil {
+		t.Fatal("write in a read-only transaction succeeded")
+	}
+
+	err = pg.TxWith(c, pg.TxOptions{IsoLevel: pg.RepeatableRead}, func(tc context.Context) error {
+		if _, err := pg.Get[string](tc, `SELECT name FROM users WHERE id = $1`, id); err != nil {
+			return err
+		}
+		if _, err := pg.Exec(c, `UPDATE users SET name = 'Grace' WHERE id = $1`, id); err != nil {
+			return err
+		}
+		_, err := pg.Exec(tc, `UPDATE users SET name = 'Ada' WHERE id = $1`, id)
+		return err
+	})
+	if !pg.IsSerializationFailure(err) {
+		t.Fatalf("concurrent update under repeatable read: %v", err)
+	}
+	if name := tjtest.Get[string](tt, `SELECT name FROM users WHERE id = $1`, id); name != "Grace" {
+		t.Fatalf("name = %q, want the committed outside update", name)
+	}
+
+	err = pg.Tx(c, func(tc context.Context) error {
+		return pg.TxWith(tc, pg.TxOptions{IsoLevel: pg.Serializable}, func(context.Context) error {
+			t.Error("nested TxWith with options ran fn")
+			return nil
+		})
+	})
+	if err == nil {
+		t.Fatal("nested TxWith with options returned nil")
+	}
+}
