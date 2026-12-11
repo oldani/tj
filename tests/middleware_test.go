@@ -44,3 +44,25 @@ func TestTrustedHosts(t *testing.T) {
 		t.Errorf("nil allowlist rejected a host: %d", w.Code)
 	}
 }
+
+func TestWrappedMiddlewareStopsTheChain(t *testing.T) {
+	ran := false
+	b := serveBare(t, func(_ context.Context, r *Router) {
+		r.Use(Wrap(func(c *gin.Context) Response {
+			if c.Query("deny") != "" {
+				return Abort(http.StatusForbidden)
+			}
+			return nil
+		}))
+		r.GET("/ping", func(*gin.Context) Response {
+			ran = true
+			return NoContent()
+		})
+	})
+	if w := b.get("/ping?deny=1"); w.Code != http.StatusForbidden || w.Body.String() != `{"message":"Forbidden"}` || ran {
+		t.Fatalf("denied: %d %s, handler ran: %v", w.Code, w.Body, ran)
+	}
+	if w := b.get("/ping"); w.Code != http.StatusNoContent || !ran {
+		t.Fatalf("allowed: %d %s, handler ran: %v", w.Code, w.Body, ran)
+	}
+}

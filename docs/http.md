@@ -4,7 +4,9 @@
 
 Middleware is yours: `routes.Register(ctx, r)` wires `tj/middleware` on the root
 router — recover → access log → trusted hosts → security headers → CORS → CSRF;
-add your own with `r.Use` or on a group. CSRF covers every route; exempt routes
+add your own with `r.Use` or on a group, as a `gin.HandlerFunc` or an
+`api.Handler` passed through `Wrap` (returning a response stops the chain,
+returning nil continues). CSRF covers every route; exempt routes
 that take cross-site form posts (webhooks) by pattern, e.g.
 `middleware.CSRF(s.CORSOrigins, "/hooks/")`. Every unsafe request without a
 bearer token, login and registration included, must send JSON or multipart from

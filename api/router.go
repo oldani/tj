@@ -37,6 +37,7 @@ func Wrap(h Handler) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if res := h(c); res != nil {
 			res.Render(c)
+			c.Abort()
 		}
 	}
 }
