@@ -63,13 +63,20 @@ func ended[T any](tt *tjtest.T, s *pg.Subscription[T]) error {
 	}
 }
 
-func terminateListener(tt *tjtest.T) {
+func listenerPIDs(tt *tjtest.T) []int {
 	tt.Helper()
-	n := tjtest.Get[int](tt, `SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
+	return tjtest.Get[[]int](tt, `SELECT coalesce(array_agg(pid), '{}') FROM pg_stat_activity
 		WHERE application_name = 'tj_listen' AND datname = current_database()`)
-	if n != 1 {
-		tt.Fatalf("terminated %d listener connections, want 1", n)
+}
+
+func terminateListener(tt *tjtest.T) int {
+	tt.Helper()
+	pids := listenerPIDs(tt)
+	if len(pids) != 1 {
+		tt.Fatalf("found listener connections %v, want 1", pids)
 	}
+	tt.Exec(`SELECT pg_terminate_backend($1)`, pids[0])
+	return pids[0]
 }
 
 func TestNotify(t *testing.T) {

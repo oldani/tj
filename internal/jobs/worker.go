@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/pg"
@@ -388,37 +387,26 @@ func (w *worker) renew(leases []uuid.UUID) ([]uuid.UUID, error) {
 func (w *worker) listen(ctx context.Context, wake chan<- struct{}) {
 	failures := 0
 	for ctx.Err() == nil {
-		listened, err := w.listenOnce(ctx, wake)
-		if ctx.Err() != nil {
+		sub, err := pg.Listen[string](ctx, notifyChannel)
+		if errors.Is(err, pg.ErrListenerClosed) || ctx.Err() != nil {
 			return
 		}
-		if listened {
-			failures = 0
-		}
-		failures++
-		wait := min(5*time.Second<<min(failures-1, 4), time.Minute)
-		w.log.Warn("queue: listen for new jobs; polling until it reconnects", "err", err, "retry_in", wait.String())
-		sleep(ctx, wait)
-	}
-}
-
-func (w *worker) listenOnce(ctx context.Context, wake chan<- struct{}) (bool, error) {
-	conn, err := pgx.ConnectConfig(ctx, core.Pool(ctx).Config().ConnConfig.Copy())
-	if err != nil {
-		return false, err
-	}
-	defer conn.Close(context.WithoutCancel(ctx))
-	if _, err := conn.Exec(ctx, "LISTEN "+notifyChannel); err != nil {
-		return false, err
-	}
-	signal(wake)
-	for {
-		n, err := conn.WaitForNotification(ctx)
 		if err != nil {
-			return true, err
+			failures++
+			wait := min(5*time.Second<<min(failures-1, 4), time.Minute)
+			w.log.Warn("queue: listen for new jobs; polling until it reconnects", "err", err, "retry_in", wait.String())
+			sleep(ctx, wait)
+			continue
 		}
-		if len(w.Queues) == 0 || slices.Contains(w.Queues, n.Payload) {
-			signal(wake)
+		failures = 0
+		signal(wake)
+		for queue := range sub.C {
+			if len(w.Queues) == 0 || slices.Contains(w.Queues, queue) {
+				signal(wake)
+			}
+		}
+		if err := sub.Err(); err != nil && !errors.Is(err, pg.ErrListenerClosed) {
+			w.log.Warn("queue: stopped listening for new jobs; listening again", "err", err)
 		}
 	}
 }

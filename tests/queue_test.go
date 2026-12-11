@@ -333,6 +333,34 @@ func TestWorkerWakesOnDispatch(t *testing.T) {
 	}
 }
 
+func TestWorkerListensAgainAfterTheConnectionDrops(t *testing.T) {
+	t.Parallel()
+	tt := newQueueTest(t)
+	ctx, cancel := context.WithCancel(tt.Ctx)
+	var wg sync.WaitGroup
+	wg.Go(func() { _ = jobs.Work(ctx, jobs.WorkOptions{}) })
+	defer func() { cancel(); wg.Wait() }()
+
+	time.Sleep(300 * time.Millisecond)
+	old := terminateListener(tt)
+	for start := time.Now(); ; time.Sleep(20 * time.Millisecond) {
+		if pids := listenerPIDs(tt); len(pids) == 1 && pids[0] != old {
+			break
+		}
+		if time.Since(start) > 2*time.Second {
+			t.Fatal("the worker did not listen again after its connection dropped")
+		}
+	}
+	start := time.Now()
+	dispatch(tt, record, named{Name: "fast"})
+	for len(events(tt)) == 0 {
+		if time.Since(start) > 1500*time.Millisecond {
+			t.Fatal("the worker did not wake for the new job after listening again")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
 func TestShutdownReleasesRunningJobs(t *testing.T) {
 	t.Parallel()
 	tt := newQueueTest(t, func(s *tj.Settings) { s.ShutdownTimeout = 100 * time.Millisecond })
