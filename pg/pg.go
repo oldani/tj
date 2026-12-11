@@ -3,6 +3,7 @@ package pg
 import (
 	"context"
 	"database/sql"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"iter"
@@ -108,6 +109,26 @@ func TxWith(ctx context.Context, opts TxOptions, fn func(ctx context.Context) er
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func Notify(ctx context.Context, channel string, payload any) error {
+	text, err := encodePayload(payload)
+	if err != nil {
+		return err
+	}
+	_, err = core.DB(ctx).Exec(ctx, `SELECT pg_notify($1, $2)`, channel, text)
+	return err
+}
+
+func encodePayload(payload any) (string, error) {
+	if v := reflect.ValueOf(payload); v.Kind() == reflect.String {
+		return v.String(), nil
+	}
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return "", fmt.Errorf("pg: encode notification: %w", err)
+	}
+	return string(b), nil
 }
 
 func Pool(ctx context.Context) *pgxpool.Pool { return core.Pool(ctx) }
