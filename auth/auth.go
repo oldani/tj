@@ -47,7 +47,7 @@ func Check(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-var dummyHash, _ = bcrypt.GenerateFromPassword([]byte("tj-dummy-password"), bcryptCost)
+var dummyHash = []byte("$2a$12$jnmYfRYQQjSAew5JGYG5P.e7Garsw4IwxVM3OXTi6h7mGYEAngz9C")
 
 func Attempt(ctx context.Context, email, password string) (uuid.UUID, error) {
 	type row struct {
