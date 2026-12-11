@@ -48,8 +48,6 @@ type Settings struct {
 	StoragePath       string
 	CSP               string
 	ReadHeaderTimeout time.Duration
-	ReadTimeout       time.Duration
-	WriteTimeout      time.Duration
 	IdleTimeout       time.Duration
 	ShutdownTimeout   time.Duration
 }

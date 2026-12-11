@@ -15,6 +15,11 @@ Bodies are capped at `MaxBodySize` (1 MiB), or `MaxUploadSize` (32 MiB) and
 `api.Limit(api.Limits{Upload: 512 << 20})`; read bodies only in route or group
 middleware, since root middleware runs under the defaults.
 
+The server limits how long a client may take to send its headers
+(`ReadHeaderTimeout`, 5s) and to keep an idle connection (`IdleTimeout`, 120s),
+but not how long a body or response takes, so large uploads, downloads and
+streams aren't cut off. Behind a proxy, the proxy's timeouts apply too.
+
 The API lives under `/api`; everything else is the SPA. `TLS_DOMAINS` turns on
 Let's Encrypt (HTTPS on :443, redirects on :80).
 

@@ -36,8 +36,6 @@ func (i *Instance) serve(ctx context.Context) error {
 			Addr:              addr,
 			Handler:           h,
 			ReadHeaderTimeout: s.ReadHeaderTimeout,
-			ReadTimeout:       s.ReadTimeout,
-			WriteTimeout:      s.WriteTimeout,
 			IdleTimeout:       s.IdleTimeout,
 			ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 		}
