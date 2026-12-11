@@ -15,6 +15,7 @@ import (
 
 	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/internal/jobs"
+	"github.com/oldani/tj/internal/listen"
 	"github.com/oldani/tj/internal/migrate"
 	"github.com/oldani/tj/pg"
 	"github.com/oldani/tj/storage"
@@ -24,6 +25,7 @@ type Instance struct {
 	app      *App
 	settings *Settings
 	pool     *pgxpool.Pool
+	hub      *listen.Hub
 	disk     storage.Disk
 	services any
 	user     core.Provider
@@ -85,7 +87,10 @@ func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) 
 	if err != nil {
 		return nil, err
 	}
-	inst := &Instance{app: a, settings: s, pool: pool, Logger: logger, user: app}
+	inst := &Instance{
+		app: a, settings: s, pool: pool, Logger: logger, user: app,
+		hub: listen.New(pool.Config().ConnConfig, logger),
+	}
 	inst.Ctx = inst.Attach(ctx)
 	return inst, nil
 }
@@ -93,6 +98,7 @@ func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) 
 func (i *Instance) Attach(ctx context.Context) context.Context {
 	ctx = core.WithSettings(ctx, i.user)
 	ctx = core.WithPool(ctx, i.pool)
+	ctx = listen.With(ctx, i.hub)
 	ctx = core.WithDisk(ctx, i.disk)
 	ctx = core.WithServices(ctx, i.services)
 	ctx = jobs.WithRegistry(ctx, i.app.jobs)
@@ -105,6 +111,7 @@ func (i *Instance) Close() {
 			i.Logger.Error("services: close", "err", err)
 		}
 	}
+	i.hub.Close()
 	i.pool.Close()
 }
 

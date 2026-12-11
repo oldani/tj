@@ -145,6 +145,24 @@ func routes(ctx context.Context, root *Router) {
 			panic(http.ErrAbortHandler)
 		})
 	})
+	r.GET("/feed/orders", func(*gin.Context) Response {
+		return Stream(func(s *EventStream) error {
+			orders, err := pg.Listen[orderChanged](s, "orders")
+			if err != nil {
+				return err
+			}
+			defer orders.Close()
+			if err := s.Send(Event{Name: "ready"}); err != nil {
+				return err
+			}
+			for o := range orders.C {
+				if err := s.Send(Event{ID: strconv.Itoa(o.ID), Name: "order", Data: o}); err != nil {
+					return err
+				}
+			}
+			return orders.Err()
+		})
+	})
 	r.GET("/feed/broken", func(*gin.Context) Response {
 		return Stream(func(s *EventStream) error {
 			if err := s.Send(Event{Name: "tick"}); err != nil {
