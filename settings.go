@@ -1,6 +1,8 @@
 package tj
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -43,7 +45,7 @@ func Defaults() Settings {
 			AccessKey: EnvOr("S3_ACCESS_KEY", ""),
 			SecretKey: EnvOr("S3_SECRET_KEY", ""),
 		},
-		Workers: envCount("WORKERS"),
+		Workers: EnvParse("WORKERS", 0, wholeNumber),
 		Queues:  core.List(EnvOr("QUEUES", "")),
 
 		LogLevel:          slog.LevelInfo,
@@ -63,14 +65,25 @@ func Defaults() Settings {
 
 func Env(name string) string { return core.Env(name) }
 
-func envCount(name string) int {
-	v := EnvOr(name, "0")
-	n, err := strconv.Atoi(v)
-	if err != nil || n < 0 {
-		core.Invalid(name, "must be a whole number, got "+strconv.Quote(v))
-		return 0
+func EnvOr(name, def string) string { return core.EnvOr(name, def) }
+
+func EnvParse[T any](name string, def T, parse func(string) (T, error)) T {
+	v := core.EnvOr(name, "")
+	if v == "" {
+		return def
 	}
-	return n
+	t, err := parse(v)
+	if err != nil {
+		core.Invalid(name, fmt.Sprintf("%v (got %q)", err, v))
+		return def
+	}
+	return t
 }
 
-func EnvOr(name, def string) string { return core.EnvOr(name, def) }
+func wholeNumber(v string) (int, error) {
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 0 {
+		return 0, errors.New("must be a whole number")
+	}
+	return n, nil
+}

@@ -46,8 +46,12 @@ func New(mode tj.Mode) Settings {
 func Get(c context.Context) *Settings { return tj.SettingsOf[Settings](c) }
 ```
 
-`tj.Env("X")` is required, `tj.EnvOr("X", def)` optional; every missing variable is
-reported at once at boot. From the environment: `SECRET_KEY` (≥ 32 chars; HKDF
+`tj.Env("X")` is required, `tj.EnvOr("X", def)` optional, and
+`tj.EnvParse("X", def, parse)` optional and typed:
+`tj.EnvParse("POOL_SIZE", 10, strconv.Atoi)`,
+`tj.EnvParse("API_TIMEOUT", 5*time.Second, time.ParseDuration)`. Every missing or
+unparsable variable is reported at once at boot. The environment holds what differs
+per deployment; tuning values are fields set in code. From the environment: `SECRET_KEY` (≥ 32 chars; HKDF
 subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`
 (required by `serve`; `.example.com` matches subdomains, `*` any), `TRUSTED_PROXIES`,
 `CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`, `WORKERS` ([workers](jobs.md#workers)

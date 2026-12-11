@@ -282,3 +282,25 @@ func TestCommandsGroupedByPrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvParseReportsWithOtherErrors(t *testing.T) {
+	t.Setenv("SECRET_KEY", "0123456789abcdef0123456789abcdef")
+	t.Setenv("DATABASE_URL", "postgres://tj@127.0.0.1:1/tj")
+	t.Setenv("WORKERS", "-1")
+	t.Setenv("API_TIMEOUT", "soon")
+	var timeout time.Duration
+	app := tj.New(func(tj.Mode) bareSettings {
+		timeout = tj.EnvParse("API_TIMEOUT", time.Second, time.ParseDuration)
+		s := bareSettings{tj.Defaults()}
+		s.StoragePath = t.TempDir()
+		return s
+	})
+	_, err := app.Boot(t.Context(), tj.ModeTest, nil)
+	e, ok := errors.AsType[*tj.EnvError](err)
+	if !ok || len(e.Invalid) != 2 || !strings.HasPrefix(e.Invalid[0], "API_TIMEOUT: ") || !strings.HasPrefix(e.Invalid[1], "WORKERS: ") {
+		t.Fatalf("err = %v, want API_TIMEOUT and WORKERS invalid", err)
+	}
+	if timeout != time.Second {
+		t.Errorf("timeout = %v, want the default", timeout)
+	}
+}
