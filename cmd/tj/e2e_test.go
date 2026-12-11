@@ -61,7 +61,19 @@ func TestE2E(t *testing.T) {
 				t.Fatalf("tj fmt changed the scaffold:\n%s\n%s", out, diff)
 			}
 			runIn(t, dir, nil, "go", "test", "-count=1", "./...")
+			if err := os.MkdirAll(filepath.Join(dir, "cmd", "hello"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			hello := "package main\n\nimport \"fmt\"\n\nfunc main() { fmt.Println(\"hello\") }\n"
+			if err := os.WriteFile(filepath.Join(dir, "cmd", "hello", "main.go"), []byte(hello), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			runIn(t, dir, nil, "git", "add", "-A")
+			runIn(t, dir, nil, "git", append(git, "commit", "-qm", "cmd/hello")...)
 			runIn(t, dir, nil, bin, "build")
+			if out := runIn(t, dir, nil, filepath.Join(dir, "bin", "hello")); out != "hello" {
+				t.Fatalf("bin/hello = %q", out)
+			}
 
 			out := runIn(t, dir, nil, filepath.Join(dir, "bin", tc.name), "version")
 			if !strings.HasPrefix(out, tc.name+" ") {

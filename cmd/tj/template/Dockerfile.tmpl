@@ -19,13 +19,17 @@ COPY . .
 COPY --from=web /src/web/dist ./web/dist
 [[- end]]
 ARG VERSION=dev
-RUN CGO_ENABLED=0 go build -trimpath \
-    -ldflags "-s -w -X github.com/oldani/tj.version=${VERSION}" \
-    -o /out/[[.Name]] .
+ENV CGO_ENABLED=0
+RUN ldflags="-s -w -X github.com/oldani/tj.version=${VERSION}" \
+ && if [ -d cmd ]; then \
+      cmds=$(go list -f '{{if eq .Name "main"}}{{.ImportPath}}{{end}}' ./cmd/...) \
+      && if [ -n "$cmds" ]; then go build -trimpath -ldflags "$ldflags" -o /out/ $cmds; fi; \
+    fi \
+ && go build -trimpath -ldflags "$ldflags" -o /out/[[.Name]] .
 
 FROM gcr.io/distroless/static:nonroot
 WORKDIR /home/nonroot
-COPY --from=build /out/[[.Name]] /usr/local/bin/[[.Name]]
+COPY --from=build /out/ /usr/local/bin/
 USER nonroot:nonroot
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/[[.Name]]"]

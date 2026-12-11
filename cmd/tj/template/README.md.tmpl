@@ -9,7 +9,7 @@ tj migrate create add_posts     # new migration in db/migrations
 tj users:set-password <email>   # create a user or reset a password
 tj lint && tj fmt
 go test ./...                   # black-box tests in tests/ (needs Docker)
-tj build                        # bin/[[.Name]]
+tj build                        # bin/[[.Name]], plus bin/<dir> for each main package in cmd/
 ```
 
 [[- if not .APIOnly]]

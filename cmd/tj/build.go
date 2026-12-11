@@ -1,21 +1,19 @@
 package main
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/oldani/tj/cmd/tj/internal/nocomments"
 )
 
 func cmdBuild() error {
-	name, err := binaryName()
+	bins, err := mainPackages()
 	if err != nil {
 		return err
 	}
@@ -30,11 +28,51 @@ func cmdBuild() error {
 	if out, err := exec.Command("git", "describe", "--tags", "--always", "--dirty").Output(); err == nil {
 		version = strings.TrimSpace(string(out))
 	}
-	out := filepath.Join("bin", name)
-	step("go build → %s (%s)", out, version)
-	return runCmd("go", "build", "-trimpath",
-		"-ldflags", "-X github.com/oldani/tj.version="+version,
-		"-o", out, ".")
+	var outs []string
+	for _, b := range bins {
+		outs = append(outs, b.out)
+	}
+	step("go build → %s (%s)", strings.Join(outs, ", "), version)
+	for _, b := range bins {
+		if err := runCmd("go", "build", "-trimpath",
+			"-ldflags", "-X github.com/oldani/tj.version="+version,
+			"-o", b.out, b.pkg); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type binary struct{ pkg, out string }
+
+func mainPackages() ([]binary, error) {
+	if !fileExists("go.mod") {
+		return nil, errors.New("no go.mod here; run tj in a project directory")
+	}
+	args := []string{"list", "-f", `{{if eq .Name "main"}}{{.ImportPath}}{{end}}`, "."}
+	if fileExists("cmd") {
+		args = append(args, "./cmd/...")
+	}
+	list := exec.Command("go", args...)
+	list.Stderr = os.Stderr
+	out, err := list.Output()
+	if err != nil {
+		return nil, err
+	}
+	var bins []binary
+	byName := map[string]string{}
+	for _, pkg := range strings.Fields(string(out)) {
+		name := path.Base(pkg)
+		if prev, ok := byName[name]; ok {
+			return nil, fmt.Errorf("%s and %s would both build bin/%s; rename one", prev, pkg, name)
+		}
+		byName[name] = pkg
+		bins = append(bins, binary{pkg: pkg, out: filepath.Join("bin", name)})
+	}
+	if len(bins) == 0 {
+		return nil, errors.New("no main package in . or cmd/")
+	}
+	return bins, nil
 }
 
 func cmdLint() error {
@@ -88,25 +126,6 @@ func cmdFmt() error {
 
 func nodeBin(name string) string {
 	return filepath.Join("node_modules", ".bin", name)
-}
-
-func binaryName() (string, error) {
-	f, err := os.Open("go.mod")
-	if err != nil {
-		return "", errors.New("no go.mod here; run tj in a project directory")
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		if mod, ok := strings.CutPrefix(strings.TrimSpace(sc.Text()), "module "); ok {
-			mod = strings.TrimSpace(mod)
-			if unq, err := strconv.Unquote(mod); err == nil {
-				mod = unq
-			}
-			return path.Base(mod), nil
-		}
-	}
-	return "", errors.New("go.mod has no module line")
 }
 
 func cmdIn(dir, name string, args ...string) *exec.Cmd {
