@@ -234,8 +234,8 @@ func Feed(c *gin.Context) Response {
 The handler listens before it reads, so an update committed in between still
 wakes it; whatever changes the order calls `pg.Notify(c, "order:"+id.String(),
 "")` in the same transaction ([notifications](data.md#notifications)). If the
-subscription ends with `pg.ErrMissed`, the stream ends and `EventSource`
-reconnects, which reads the order again.
+subscription ends with `pg.ErrMissed`, the stream ends quietly and
+`EventSource` reconnects, which reads the order again.
 
 - `s` is the context for everything the stream does. It carries the request's
   settings, pool, services and user (`auth.UserID(s)`), and is done when the
@@ -253,6 +253,8 @@ reconnects, which reads the order again.
   up `ShutdownTimeout`; `EventSource` reconnects to the next server.
 - An error `fn` returns is logged like `Error` (5xx only, with the file and
   line that called `Stream`) unless the stream had already ended.
+  `pg.ErrMissed` and `pg.ErrListenerClosed` end the stream without a log: the
+  client reconnects and reads the state again.
 - Browsers reconnect a stream that ends. To make an `EventSource` stop, answer
   something other than a 200 stream (`NoContent()`) or close it on the client.
 - The browser's `EventSource` sends cookies but no `Authorization` header;

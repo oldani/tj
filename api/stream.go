@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/oldani/tj/internal/core"
+	"github.com/oldani/tj/pg"
 )
 
 var (
@@ -53,7 +54,7 @@ func Stream(fn func(s *EventStream) error) Response {
 			return
 		}
 		err = fn(s)
-		if err == nil {
+		if err == nil || errors.Is(err, pg.ErrMissed) || errors.Is(err, pg.ErrListenerClosed) {
 			return
 		}
 		_ = c.Error(err)

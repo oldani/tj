@@ -266,3 +266,15 @@ func TestStreamFromListen(t *testing.T) {
 	}
 	s.Close()
 }
+
+func TestStreamEndsQuietlyWhenNotificationsAreMissed(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	s := tt.Client.Stream("/api/feed/orders")
+	if e := s.Next(); e.Name != "ready" {
+		t.Fatalf("first event %q, want ready", e.Name)
+	}
+	terminateListener(tt)
+	s.AssertEnded()
+	tt.AssertNothingReported()
+}
