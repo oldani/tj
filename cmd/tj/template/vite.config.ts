@@ -42,6 +42,7 @@ export default defineConfig({
     strictPort: true,
     proxy: {
       "/api": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
+      "/_tj": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
     },
   },
   test: {
