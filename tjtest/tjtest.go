@@ -102,7 +102,7 @@ func setup(ctx context.Context, dsn string, build func() *tj.App) error {
 	}
 	os.Setenv("DATABASE_URL", dbURL(templateDB))
 
-	inst, err := build().BootDB(ctx, tj.ModeTest, nil)
+	inst, err := build().BootDB(ctx, tj.ModeTest)
 	if err != nil {
 		return err
 	}
@@ -157,20 +157,23 @@ func New(t *testing.T, configure ...func(*tj.Settings)) *T {
 	})
 
 	storageDir := t.TempDir()
-	inst, err := env.build().Boot(context.WithoutCancel(ctx), tj.ModeTest, func(s *tj.Settings) {
-		s.DatabaseURL = dbURL(name)
-		s.Storage = "local"
-		s.StoragePath = storageDir
-		for _, fn := range configure {
-			fn(s)
-		}
-	})
+	rep := &reports{}
+	inst, err := env.build().Boot(context.WithoutCancel(ctx), tj.ModeTest,
+		tj.Configure(func(s *tj.Settings) {
+			s.DatabaseURL = dbURL(name)
+			s.Storage = "local"
+			s.StoragePath = storageDir
+			for _, fn := range configure {
+				fn(s)
+			}
+		}),
+		tj.WithLogger(func(def *slog.Logger, _ *tj.Settings) *slog.Logger {
+			return slog.New(recorder{def.Handler(), rep})
+		}),
+	)
 	if err != nil {
 		t.Fatalf("tjtest: boot: %v", err)
 	}
-	rep := &reports{}
-	inst.Logger = slog.New(recorder{inst.Logger.Handler(), rep})
-	inst.Ctx = inst.Attach(inst.Ctx)
 	h, err := inst.Handler()
 	if err != nil {
 		inst.Close()

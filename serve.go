@@ -32,7 +32,7 @@ func (i *Instance) serve(ctx context.Context) error {
 	defer i.Close()
 	draining, drain := context.WithCancel(context.Background())
 	defer drain()
-	log := i.Logger
+	log := i.logger
 
 	newServer := func(addr string, h http.Handler) *http.Server {
 		srv := &http.Server{
@@ -70,7 +70,7 @@ func (i *Instance) startWorkers(ctx context.Context) func() error {
 	s := i.settings
 	if s.Workers == 0 {
 		if i.app.jobs.Len() > 0 {
-			i.Logger.Info("no workers in this process; set WORKERS or run `" + i.app.name + " queue work`")
+			i.logger.Info("no workers in this process; set WORKERS or run `" + i.app.name + " queue work`")
 		}
 		return func() error { return nil }
 	}
@@ -79,7 +79,7 @@ func (i *Instance) startWorkers(ctx context.Context) func() error {
 	go func() {
 		done <- jobs.Work(ctx, jobs.WorkOptions{Queues: s.Queues, Workers: s.Workers})
 	}()
-	i.Logger.Info("working", "workers", s.Workers, "queues", queuesLabel(s.Queues), "schedules", len(i.app.jobs.Schedule()))
+	i.logger.Info("working", "workers", s.Workers, "queues", queuesLabel(s.Queues), "schedules", len(i.app.jobs.Schedule()))
 	return func() error {
 		cancel()
 		return <-done

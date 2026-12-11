@@ -66,13 +66,14 @@ func serveBareWith(t *testing.T, configure func(*tj.Settings), routes func(ctx c
 	if routes != nil {
 		app.Routes(routes)
 	}
-	inst, err := app.Boot(t.Context(), tj.ModeTest, configure)
+	b := &bare{t: t}
+	inst, err := app.Boot(t.Context(), tj.ModeTest, tj.Configure(configure), tj.WithLogger(func(*slog.Logger, *tj.Settings) *slog.Logger {
+		return slog.New(slog.NewTextHandler(b, nil))
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(inst.Close)
-	b := &bare{t: t}
-	inst.Logger = slog.New(slog.NewTextHandler(b, nil))
 	if b.h, err = inst.Handler(); err != nil {
 		t.Fatal(err)
 	}

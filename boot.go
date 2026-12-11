@@ -30,12 +30,27 @@ type Instance struct {
 	services any
 	user     core.Provider
 
-	Logger *slog.Logger
+	logger *slog.Logger
 	Ctx    context.Context
 }
 
-func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
-	inst, err := a.BootDB(ctx, mode, configure)
+type BootOption func(*bootOptions)
+
+type bootOptions struct {
+	configure []func(*Settings)
+	logger    func(def *slog.Logger, s *Settings) *slog.Logger
+}
+
+func Configure(fn func(*Settings)) BootOption {
+	return func(o *bootOptions) { o.configure = append(o.configure, fn) }
+}
+
+func WithLogger(fn func(def *slog.Logger, s *Settings) *slog.Logger) BootOption {
+	return func(o *bootOptions) { o.logger = fn }
+}
+
+func (a *App) Boot(ctx context.Context, mode Mode, opts ...BootOption) (*Instance, error) {
+	inst, err := a.BootDB(ctx, mode, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -54,7 +69,11 @@ func (a *App) Boot(ctx context.Context, mode Mode, configure func(*Settings)) (*
 	return inst, nil
 }
 
-func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) (*Instance, error) {
+func (a *App) BootDB(ctx context.Context, mode Mode, opts ...BootOption) (*Instance, error) {
+	var o bootOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	var app core.Provider
 	missing, invalid := core.CollectEnv(func() { app = a.settings(mode) })
 	if len(missing) > 0 {
@@ -62,8 +81,10 @@ func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) 
 	}
 	s := app.TJ()
 	s.Mode = mode
-	if configure != nil {
-		configure(s)
+	for _, fn := range o.configure {
+		if fn != nil {
+			fn(s)
+		}
 	}
 
 	if len(s.SecretKey) < 32 {
@@ -83,12 +104,15 @@ func (a *App) BootDB(ctx context.Context, mode Mode, configure func(*Settings)) 
 	}
 
 	logger := newLogger(mode, s.LogLevel)
+	if o.logger != nil {
+		logger = o.logger(logger, s)
+	}
 	pool, err := pg.Connect(ctx, s.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
 	inst := &Instance{
-		app: a, settings: s, pool: pool, Logger: logger, user: app,
+		app: a, settings: s, pool: pool, logger: logger, user: app,
 		hub: listen.New(pool.Config().ConnConfig, logger),
 	}
 	inst.Ctx = inst.Attach(ctx)
@@ -102,13 +126,13 @@ func (i *Instance) Attach(ctx context.Context) context.Context {
 	ctx = core.WithDisk(ctx, i.disk)
 	ctx = core.WithServices(ctx, i.services)
 	ctx = jobs.WithRegistry(ctx, i.app.jobs)
-	return core.WithLogger(ctx, i.Logger)
+	return core.WithLogger(ctx, i.logger)
 }
 
 func (i *Instance) Close() {
 	if c, ok := i.services.(io.Closer); ok {
 		if err := c.Close(); err != nil {
-			i.Logger.Error("services: close", "err", err)
+			i.logger.Error("services: close", "err", err)
 		}
 	}
 	i.hub.Close()
@@ -124,14 +148,14 @@ func (i *Instance) checkSchema(ctx context.Context) error {
 	defer cancel()
 	pending, err := migrate.OwnPending(ctx, i.pool)
 	if err != nil {
-		i.Logger.Warn("could not check tj's migrations", "err", err)
+		i.logger.Warn("could not check tj's migrations", "err", err)
 	} else if pending {
 		return fmt.Errorf("the database is missing tj's latest tables; run `%s migrate up`", i.app.name)
 	}
 	for _, check := range core.SchemaChecks() {
 		problem, err := check(ctx)
 		if err != nil {
-			i.Logger.Warn("could not check the database schema", "err", err)
+			i.logger.Warn("could not check the database schema", "err", err)
 			continue
 		}
 		if problem != "" {

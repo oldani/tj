@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -74,11 +75,12 @@ func (a *App) open(ctx context.Context, full bool) (*Instance, func(), error) {
 	if full {
 		boot = a.Boot
 	}
-	i, err := boot(ctx, ModeServe, nil)
+	i, err := boot(ctx, ModeServe, WithLogger(func(_ *slog.Logger, s *Settings) *slog.Logger {
+		return textLogger(os.Stderr, s.LogLevel, term.IsTerminal(int(os.Stderr.Fd())))
+	}))
 	if err != nil {
 		return nil, nil, err
 	}
-	i.Logger = textLogger(os.Stderr, i.settings.LogLevel, term.IsTerminal(int(os.Stderr.Fd())))
 	return i, i.Close, nil
 }
 
@@ -177,7 +179,7 @@ func (a *App) serveAction(mode Mode) cli.ActionFunc {
 		if cmd.Args().Present() {
 			return &usageError{err: fmt.Errorf("unknown command %q", cmd.Args().First()), command: cmd.Root().Name}
 		}
-		i, err := a.Boot(ctx, mode, nil)
+		i, err := a.Boot(ctx, mode)
 		if err != nil {
 			return err
 		}
@@ -201,7 +203,7 @@ func withInstance(open opener, full bool, fn func(ctx context.Context, i *Instan
 		if stack != "" {
 			attrs = append(attrs, "stack", stack)
 		}
-		i.Logger.ErrorContext(ctx, "command failed", attrs...)
+		i.logger.ErrorContext(ctx, "command failed", attrs...)
 		return &reportedError{err}
 	}
 }

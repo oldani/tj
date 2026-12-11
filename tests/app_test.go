@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -33,12 +34,12 @@ func TestBootValidatesFinalSettings(t *testing.T) {
 		"no db":     func(s *tj.Settings) { s.DatabaseURL = "" },
 		"bad cors":  func(s *tj.Settings) { s.CORSOrigins = []string{"example.com"} },
 	} {
-		_, err := app.Boot(t.Context(), tj.ModeTest, configure)
+		_, err := app.Boot(t.Context(), tj.ModeTest, tj.Configure(configure))
 		if _, ok := errors.AsType[*tj.EnvError](err); !ok {
 			t.Errorf("%s: err = %v, want *tj.EnvError", name, err)
 		}
 	}
-	inst, err := app.Boot(t.Context(), tj.ModeTest, nil)
+	inst, err := app.Boot(t.Context(), tj.ModeTest)
 	if err != nil {
 		t.Fatalf("valid settings: %v", err)
 	}
@@ -91,9 +92,25 @@ func servicesApp(t *testing.T, builds *int) *tj.App {
 	})
 }
 
+func TestBootLoggerReachesServices(t *testing.T) {
+	var log strings.Builder
+	app := bareApp(t).Services(func(ctx context.Context) (*closingServices, error) {
+		tj.Log(ctx).Info("building services")
+		return &closingServices{ctx: ctx}, nil
+	})
+	inst, err := app.Boot(t.Context(), tj.ModeTest, logTo(&log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inst.Close()
+	if !strings.Contains(log.String(), "msg=\"building services\"") {
+		t.Fatalf("services logged elsewhere; got %q", log.String())
+	}
+}
+
 func TestServicesBuiltOncePerBoot(t *testing.T) {
 	builds := 0
-	inst, err := servicesApp(t, &builds).Boot(t.Context(), tj.ModeTest, nil)
+	inst, err := servicesApp(t, &builds).Boot(t.Context(), tj.ModeTest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,25 +151,25 @@ func TestServicesOnCommandsNotMigrations(t *testing.T) {
 func TestServicesConstructorErrors(t *testing.T) {
 	errNoKey := errors.New("no key")
 	_, err := bareApp(t).Services(func(context.Context) (*closingServices, error) { return nil, errNoKey }).
-		Boot(t.Context(), tj.ModeTest, nil)
+		Boot(t.Context(), tj.ModeTest)
 	if !errors.Is(err, errNoKey) {
 		t.Errorf("constructor error: %v", err)
 	}
 	_, err = bareApp(t).Services(func(context.Context) (*closingServices, error) { return nil, nil }).
-		Boot(t.Context(), tj.ModeTest, nil)
+		Boot(t.Context(), tj.ModeTest)
 	if err == nil || !strings.HasPrefix(err.Error(), "services: ") {
 		t.Errorf("nil services: %v", err)
 	}
 }
 
 func TestServicesOfPanics(t *testing.T) {
-	inst, err := bareApp(t).Boot(t.Context(), tj.ModeTest, nil)
+	inst, err := bareApp(t).Boot(t.Context(), tj.ModeTest)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer inst.Close()
 	builds := 0
-	typed, err := servicesApp(t, &builds).Boot(t.Context(), tj.ModeTest, nil)
+	typed, err := servicesApp(t, &builds).Boot(t.Context(), tj.ModeTest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,20 +180,25 @@ func TestServicesOfPanics(t *testing.T) {
 
 func runApp(t *testing.T, app *tj.App, ctx context.Context, args ...string) (code int, stdout, stderr, logs string) {
 	t.Helper()
-	inst, err := app.Boot(t.Context(), tj.ModeTest, nil)
+	var out, errOut, log strings.Builder
+	inst, err := app.Boot(t.Context(), tj.ModeTest, logTo(&log))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer inst.Close()
-	var out, errOut, log strings.Builder
-	inst.Logger = slog.New(slog.NewTextHandler(&log, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
-		if a.Key == slog.TimeKey || a.Key == slog.LevelKey {
-			return slog.Attr{}
-		}
-		return a
-	}}))
 	code = inst.RunCommand(ctx, args, strings.NewReader(""), &out, &errOut)
 	return code, out.String(), errOut.String(), log.String()
+}
+
+func logTo(w io.Writer) tj.BootOption {
+	return tj.WithLogger(func(*slog.Logger, *tj.Settings) *slog.Logger {
+		return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.TimeKey || a.Key == slog.LevelKey {
+				return slog.Attr{}
+			}
+			return a
+		}}))
+	})
 }
 
 func TestCommandExitCodes(t *testing.T) {
@@ -295,7 +317,7 @@ func TestEnvParseReportsWithOtherErrors(t *testing.T) {
 		s.StoragePath = t.TempDir()
 		return s
 	})
-	_, err := app.Boot(t.Context(), tj.ModeTest, nil)
+	_, err := app.Boot(t.Context(), tj.ModeTest)
 	e, ok := errors.AsType[*tj.EnvError](err)
 	if !ok || len(e.Invalid) != 2 || !strings.HasPrefix(e.Invalid[0], "API_TIMEOUT: ") || !strings.HasPrefix(e.Invalid[1], "WORKERS: ") {
 		t.Fatalf("err = %v, want API_TIMEOUT and WORKERS invalid", err)

@@ -233,9 +233,9 @@ func TestListenEndsASlowSubscriber(t *testing.T) {
 func TestListenEndsWhenTheAppCloses(t *testing.T) {
 	t.Parallel()
 	tt := tjtest.New(t)
-	inst, err := newApp().BootDB(tt.Ctx, tj.ModeTest, func(s *tj.Settings) {
+	inst, err := newApp().BootDB(tt.Ctx, tj.ModeTest, tj.Configure(func(s *tj.Settings) {
 		s.DatabaseURL = pg.Pool(tt.Ctx).Config().ConnString()
-	})
+	}))
 	if err != nil {
 		t.Fatal(err)
 	}
