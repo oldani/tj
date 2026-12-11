@@ -24,6 +24,8 @@ app's [commands](commands.md). Migrations run only with an
 explicit `migrate up`, which holds a Postgres advisory lock, so two deploys
 running it at once take turns (the second waits up to 15 minutes). With
 PgBouncer in transaction mode, run `migrate up` against Postgres directly.
+`serve` and `queue work` log a warning at start while any of your migrations
+are pending; they still start, so code can deploy ahead of its migrations.
 
 tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
 `tj_job_schedules`, `tj_sessions` and `tj_tls_certs`. Their migrations ship inside tj, apply

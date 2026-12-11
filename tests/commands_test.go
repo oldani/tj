@@ -118,3 +118,33 @@ func TestConcurrentMigrateUpTakesTurns(t *testing.T) {
 		t.Fatalf("errs = %v, output:\n%s", errs, got)
 	}
 }
+
+func TestStartWarnsAboutPendingAppMigrations(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	b := &bare{t: t}
+	inst := bootSlowMigration(tt, logTo(b))
+	const warning = "the database has pending migrations; run `tests.test migrate up`"
+	work := func() {
+		t.Helper()
+		var out strings.Builder
+		if code := inst.RunCommand(tt.Ctx, []string{"queue", "work", "--once"}, strings.NewReader(""), &out, &out); code != 0 {
+			t.Fatalf("queue work: exit %d\n%s", code, out.String())
+		}
+	}
+	work()
+	if !strings.Contains(b.Logs(), warning) {
+		t.Fatalf("no warning in logs:\n%s", b.Logs())
+	}
+	var out strings.Builder
+	if err := inst.MigrateUp(tt.Ctx, &out); err != nil {
+		t.Fatal(err)
+	}
+	b.mu.Lock()
+	b.logs.Reset()
+	b.mu.Unlock()
+	work()
+	if strings.Contains(b.Logs(), warning) {
+		t.Fatalf("warned after migrate up:\n%s", b.Logs())
+	}
+}

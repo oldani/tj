@@ -140,18 +140,35 @@ func Status(ctx context.Context, pool *pgxpool.Pool, app fs.FS, out io.Writer) e
 }
 
 func OwnPending(ctx context.Context, pool *pgxpool.Pool) (bool, error) {
+	return pending(ctx, pool, nil, ownVersionTable)
+}
+
+func AppPending(ctx context.Context, pool *pgxpool.Pool, app fs.FS) (bool, error) {
+	if app == nil {
+		return false, nil
+	}
+	return pending(ctx, pool, app, goose.DefaultTablename)
+}
+
+func pending(ctx context.Context, pool *pgxpool.Pool, app fs.FS, table string) (bool, error) {
+	m, err := open(pool, app)
+	if errors.Is(err, goose.ErrNoMigrations) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer m.db.Close()
 	var exists bool
-	if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, ownVersionTable).Scan(&exists); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT to_regclass($1) IS NOT NULL`, table).Scan(&exists); err != nil {
 		return false, err
 	}
 	if !exists {
 		return true, nil
 	}
-	m, err := open(pool, nil)
-	if err != nil {
-		return false, err
+	if m.app != nil {
+		return m.app.HasPending(ctx)
 	}
-	defer m.db.Close()
 	return m.own.HasPending(ctx)
 }
 

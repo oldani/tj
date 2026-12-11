@@ -162,6 +162,11 @@ func (i *Instance) checkSchema(ctx context.Context) error {
 			return fmt.Errorf("%s; run `%s migrate up` if a pending migration adds it", problem, i.app.name)
 		}
 	}
+	if pending, err := migrate.AppPending(ctx, i.pool, i.app.migrations); err != nil {
+		i.logger.Warn("could not check the app's migrations", "err", err)
+	} else if pending {
+		i.logger.Warn(fmt.Sprintf("the database has pending migrations; run `%s migrate up`", i.app.name))
+	}
 	return nil
 }
 
