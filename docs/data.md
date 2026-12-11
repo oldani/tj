@@ -2,7 +2,7 @@
 
 ## Data — `tj/pg`
 
-`Get[T]`, `Select[T]`, `Rows[T]` (`iter.Seq2`), `Exec`, `Tx`. The pool or the
+`Get[T]`, `Select[T]`, `Rows[T]` (`iter.Seq2`), `Exec`, `Tx`, `Notify`, `Listen[T]`. The pool or the
 current transaction travels on the context; structs match columns by name
 (`CreatedAt` ↔ `created_at`), so models carry only `json` tags.
 
@@ -13,6 +13,54 @@ inside a `Tx` returns an error without running `fn`. Under `RepeatableRead` and
 `Serializable`, a concurrent write can fail the transaction; check
 `pg.IsSerializationFailure(err)` (it also matches deadlocks) and retry the
 whole `TxWith`.
+
+### Notifications
+
+`Notify(ctx, channel, payload)` sends a Postgres `NOTIFY`, and
+`Listen[T](ctx, channel)` receives them in this process and every other one on
+the same database, so a change made by any server or worker reaches every
+open stream.
+
+```go
+err := pg.Tx(c, func(c context.Context) error {
+	if err := db.ShipOrder(c, id); err != nil {
+		return err
+	}
+	return pg.Notify(c, "order:"+id.String(), "")
+})
+
+changed, err := pg.Listen[string](ctx, "order:"+id.String())
+if err != nil {
+	return err
+}
+defer changed.Close()
+for range changed.C {
+	// read the order again
+}
+return changed.Err()
+```
+
+- Inside a `Tx`, the notification goes out when the transaction commits and
+  never if it rolls back. Postgres merges identical notifications sent in one
+  transaction.
+- A `string` (or a string type) is sent and received as raw text, so it
+  matches triggers that send `NEW.id::text`; any other payload is JSON. Payloads
+  are limited to 8000 bytes, so send IDs and read the rows again rather than
+  sending the rows.
+- `Listen` returns once Postgres is listening. Subscribe first, then read the
+  current state, then wait on `C`: a change between the read and the wait still
+  arrives.
+- Channel names are 1–63 bytes and case-sensitive.
+- `C` closes when the subscription ends; `Err()` then says why. It is `nil`
+  after `Close` or when `ctx` is done, `pg.ErrMissed` when notifications may
+  have been lost (the connection dropped, or `C` fell 64 notifications behind),
+  `pg.ErrListenerClosed` on shutdown, and the decode error for a payload that
+  isn't valid JSON for `T`. After `ErrMissed`, listen again and re-read the
+  state.
+- Every subscription in a process shares one connection, outside the pool,
+  named `tj_listen` in `pg_stat_activity`. `LISTEN` doesn't work through
+  PgBouncer in transaction-pooling mode, so point `DATABASE_URL` at Postgres or
+  at a session-mode pool.
 
 ## Auth — `tj/auth`
 

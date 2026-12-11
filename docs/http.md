@@ -206,29 +206,36 @@ func Feed(c *gin.Context) Response {
 	if res != nil {
 		return res
 	}
-	order, err := db.FindOrder(c, id)
-	if err != nil {
+	if _, err := db.FindOrder(c, id); err != nil {
 		return Error(err) // 404 before the stream starts
 	}
 	return Stream(func(s *EventStream) error {
-		updates := services.From(s).Orders.Watch(order.ID)
-		defer updates.Close()
+		changed, err := pg.Listen[string](s, "order:"+id.String())
+		if err != nil {
+			return err
+		}
+		defer changed.Close()
 		for {
-			select {
-			case u, ok := <-updates.C:
-				if !ok {
-					return nil // the watch ended
-				}
-				if err := s.Send(Event{ID: u.Version, Name: "order", Data: u}); err != nil {
-					return err // the client is gone
-				}
-			case <-s.Done():
-				return nil
+			order, err := db.FindOrder(s, id)
+			if err != nil {
+				return err
+			}
+			if err := s.Send(Event{ID: order.Version, Name: "order", Data: order}); err != nil {
+				return err // the client is gone
+			}
+			if _, ok := <-changed.C; !ok {
+				return changed.Err() // nil once s is done
 			}
 		}
 	})
 }
 ```
+
+The handler listens before it reads, so an update committed in between still
+wakes it; whatever changes the order calls `pg.Notify(c, "order:"+id.String(),
+"")` in the same transaction ([notifications](data.md#notifications)). If the
+subscription ends with `pg.ErrMissed`, the stream ends and `EventSource`
+reconnects, which reads the order again.
 
 - `s` is the context for everything the stream does. It carries the request's
   settings, pool, services and user (`auth.UserID(s)`), and is done when the
