@@ -44,7 +44,8 @@ func Create(c *gin.Context) Response {
 ```
 
 Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
-`Error(err)`, `File(key)`, `Download(key, name)`, or `nil` when the handler wrote
+`Error(err)`, `File(key)`, `Download(key, name)`, `Redirect(status, url)` (3xx
+only; never redirect to a URL from the request unchecked), or `nil` when the handler wrote
 the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
 `ParamUUID(c, "id")` parses a route parameter and answers 404 when it isn't a
 UUID. `tj.Log(c)` is the app's logger (tagged with the job inside a job); on a

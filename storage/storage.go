@@ -8,7 +8,8 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"path"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/oldani/tj/internal/core"
@@ -27,8 +28,14 @@ type Disk interface {
 	Get(ctx context.Context, key string) (io.ReadCloser, error)
 	Delete(ctx context.Context, key string) error
 	Exists(ctx context.Context, key string) (bool, error)
-	URL(ctx context.Context, key string, ttl time.Duration) (string, error)
+	URL(ctx context.Context, key string, ttl time.Duration, o URLOption) (string, error)
 }
+
+type URLOption struct {
+	Name string
+}
+
+func DownloadAs(name string) URLOption { return URLOption{Name: name} }
 
 func Open(ctx context.Context, s *core.Settings) (Disk, error) {
 	switch s.Storage {
@@ -77,53 +84,89 @@ func Exists(ctx context.Context, key string) (bool, error) {
 	return From(ctx).Exists(ctx, key)
 }
 
-func URL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+func URL(ctx context.Context, key string, ttl time.Duration, opts ...URLOption) (string, error) {
 	if err := checkKey(key); err != nil {
 		return "", err
 	}
-	return From(ctx).URL(ctx, key, ttl)
+	var o URLOption
+	for _, opt := range opts {
+		if opt.Name != "" {
+			o.Name = opt.Name
+		}
+	}
+	return From(ctx).URL(ctx, key, ttl, o)
+}
+
+func attachment(name string) string {
+	return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 }
 
 func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
-	rc, err := Get(r.Context(), key)
+	ctx := r.Context()
+	if err := checkKey(key); err != nil {
+		return err
+	}
+	var rc io.ReadCloser
+	var err error
+	if b, ok := From(ctx).(*bucket); ok {
+		rc, err = b.open(ctx, key, singleRange(r))
+		if errors.Is(err, errUnsatisfiable) {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return nil
+		}
+	} else {
+		rc, err = From(ctx).Get(ctx, key)
+	}
 	if err != nil {
 		return err
 	}
 	defer rc.Close()
 
 	h := w.Header()
-	ctype := mime.TypeByExtension(path.Ext(key))
 	if name != "" {
-		if ctype == "" {
-			ctype = mime.TypeByExtension(path.Ext(name))
-		}
-		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+		h.Set("Content-Disposition", attachment(name))
 	}
-	if ctype == "" {
-		ctype = "application/octet-stream"
-	}
-	h.Set("Content-Type", ctype)
+	h.Set("Content-Type", contentType(key, name))
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 
-	if rs, ok := rc.(io.ReadSeeker); ok {
+	status := http.StatusOK
+	switch f := rc.(type) {
+	case *object:
+		h.Set("Accept-Ranges", "bytes")
+		if !f.mod.IsZero() {
+			h.Set("Last-Modified", f.mod.UTC().Format(http.TimeFormat))
+		}
+		if f.size >= 0 {
+			h.Set("Content-Length", strconv.FormatInt(f.size, 10))
+		}
+		if f.contentRange != "" {
+			h.Set("Content-Range", f.contentRange)
+			status = http.StatusPartialContent
+		}
+	case io.ReadSeeker:
 		var mod time.Time
 		if st, ok := rc.(interface{ Stat() (fs.FileInfo, error) }); ok {
 			if fi, err := st.Stat(); err == nil {
 				mod = fi.ModTime()
 			}
 		}
-		http.ServeContent(w, r, "", mod, rs)
+		http.ServeContent(w, r, "", mod, f)
 		return nil
 	}
-	if sz, ok := rc.(interface{ Size() int64 }); ok && sz.Size() >= 0 {
-		h.Set("Content-Length", fmt.Sprint(sz.Size()))
-	}
-	w.WriteHeader(http.StatusOK)
+	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, rc)
 	}
 	return nil
+}
+
+func singleRange(r *http.Request) string {
+	rng := r.Header.Get("Range")
+	if !strings.HasPrefix(rng, "bytes=") || strings.Contains(rng, ",") || r.Header.Get("If-Range") != "" {
+		return ""
+	}
+	return rng
 }
 
 func checkKey(key string) error {

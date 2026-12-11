@@ -93,19 +93,25 @@ func (l *local) Exists(_ context.Context, key string) (bool, error) {
 	return err == nil && !fi.IsDir(), err
 }
 
-func (l *local) URL(_ context.Context, key string, ttl time.Duration) (string, error) {
+func (l *local) URL(_ context.Context, key string, ttl time.Duration, o URLOption) (string, error) {
 	exp := strconv.FormatInt(time.Now().Add(ttl).Unix(), 10)
-	q := url.Values{"expires": {exp}, "signature": {l.sign(key, exp)}}
+	q := url.Values{"expires": {exp}, "signature": {l.sign(key, exp, o.Name)}}
+	if o.Name != "" {
+		q.Set("name", o.Name)
+	}
 	return SignedPath + (&url.URL{Path: key}).EscapedPath() + "?" + q.Encode(), nil
 }
 
-func (l *local) sign(key, exp string) string {
+func (l *local) sign(key, exp, name string) string {
 	m := hmac.New(sha256.New, l.key)
 	m.Write([]byte(key + "\x00" + exp))
+	if name != "" {
+		m.Write([]byte("\x00" + name))
+	}
 	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
 }
 
-func VerifyURL(ctx context.Context, key, expires, signature string) bool {
+func VerifyURL(ctx context.Context, key, expires, name, signature string) bool {
 	l, ok := From(ctx).(*local)
 	if !ok {
 		return false
@@ -114,5 +120,5 @@ func VerifyURL(ctx context.Context, key, expires, signature string) bool {
 	if err != nil || time.Now().Unix() > exp {
 		return false
 	}
-	return hmac.Equal([]byte(l.sign(key, expires)), []byte(signature))
+	return hmac.Equal([]byte(l.sign(key, expires, name)), []byte(signature))
 }

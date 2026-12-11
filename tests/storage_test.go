@@ -6,9 +6,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/oldani/tj"
 	"github.com/oldani/tj/storage"
@@ -74,6 +76,29 @@ func TestUploadServeAndSignedURL(t *testing.T) {
 	}
 	anon.Get(strings.Replace(url, "signature=", "signature=x", 1)).AssertStatus(http.StatusForbidden)
 	anon.Get(strings.Replace(url, "note.txt", "other.txt", 1)).AssertStatus(http.StatusForbidden)
+}
+
+func TestSignedURLDownloadAs(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	c := ctx(tt)
+	if err := storage.Put(c, "media/abc.bin", strings.NewReader("%PDF-1.4")); err != nil {
+		t.Fatal(err)
+	}
+	url, err := storage.URL(c, "media/abc.bin", time.Minute, storage.DownloadAs("Résumé.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	anon := tt.NewClient()
+	res := anon.Get(url).AssertStatus(http.StatusOK)
+	if cd := res.Header.Get("Content-Disposition"); cd != `attachment; filename*=utf-8''R%C3%A9sum%C3%A9.pdf` {
+		t.Errorf("Content-Disposition = %q", cd)
+	}
+	if ct := res.Header.Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("Content-Type = %q", ct)
+	}
+	anon.Get(strings.Replace(url, "name=R", "name=X", 1)).AssertStatus(http.StatusForbidden)
+	anon.Get(regexp.MustCompile(`&?name=[^&]*`).ReplaceAllString(url, "")).AssertStatus(http.StatusForbidden)
 }
 
 func TestUploadStoreNamesBySniffedType(t *testing.T) {

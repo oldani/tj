@@ -66,38 +66,7 @@ func (u *Upload) ContentType() string {
 	return u.sniff.ctype
 }
 
-var extensions = map[string]string{
-	"image/jpeg":                   "jpg",
-	"image/png":                    "png",
-	"image/gif":                    "gif",
-	"image/webp":                   "webp",
-	"image/bmp":                    "bmp",
-	"image/x-icon":                 "ico",
-	"image/avif":                   "avif",
-	"application/pdf":              "pdf",
-	"application/zip":              "zip",
-	"application/x-gzip":           "gz",
-	"application/x-rar-compressed": "rar",
-	"application/wasm":             "wasm",
-	"application/ogg":              "ogg",
-	"audio/mpeg":                   "mp3",
-	"audio/wave":                   "wav",
-	"audio/aiff":                   "aiff",
-	"audio/basic":                  "au",
-	"audio/midi":                   "mid",
-	"video/mp4":                    "mp4",
-	"video/webm":                   "webm",
-	"video/avi":                    "avi",
-	"font/ttf":                     "ttf",
-	"font/otf":                     "otf",
-	"font/woff":                    "woff",
-	"font/woff2":                   "woff2",
-	"text/plain":                   "txt",
-	"text/html":                    "html",
-	"text/xml":                     "xml",
-}
-
-func (u *Upload) Extension() string { return extensions[u.ContentType()] }
+func (u *Upload) Extension() string { return storage.ExtensionFor(u.ContentType()) }
 
 func (u *Upload) Store(ctx context.Context, dir string) (string, error) {
 	name := uuid.Must(uuid.NewV7()).String()

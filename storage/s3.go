@@ -62,26 +62,52 @@ func (b *bucket) Put(ctx context.Context, key string, r io.Reader) error {
 		}
 		r = f
 	}
-	_, err := b.client.PutObject(ctx, &s3.PutObjectInput{Bucket: &b.name, Key: &key, Body: r})
+	in := &s3.PutObjectInput{Bucket: &b.name, Key: &key, Body: r, ContentType: aws.String(TypeFor(key))}
+	if !inline(*in.ContentType) {
+		in.ContentDisposition = aws.String("attachment")
+	}
+	_, err := b.client.PutObject(ctx, in)
 	return err
 }
 
+var errUnsatisfiable = errors.New("storage: range not satisfiable")
+
 type object struct {
 	io.ReadCloser
-	size int64
+	size         int64
+	mod          time.Time
+	contentRange string
 }
 
-func (o object) Size() int64 { return o.size }
+func (o *object) Size() int64 { return o.size }
 
 func (b *bucket) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &b.name, Key: &key})
+	return b.open(ctx, key, "")
+}
+
+func (b *bucket) open(ctx context.Context, key, rng string) (*object, error) {
+	in := &s3.GetObjectInput{Bucket: &b.name, Key: &key}
+	if rng != "" {
+		in.Range = &rng
+	}
+	out, err := b.client.GetObject(ctx, in)
 	if isNotFound(err) {
 		return nil, ErrNotFound
+	}
+	if rng != "" && isUnsatisfiable(err) {
+		return nil, errUnsatisfiable
 	}
 	if err != nil {
 		return nil, err
 	}
-	return object{out.Body, aws.ToInt64(out.ContentLength)}, nil
+	o := &object{ReadCloser: out.Body, size: -1, mod: aws.ToTime(out.LastModified)}
+	if out.ContentLength != nil {
+		o.size = *out.ContentLength
+	}
+	if rng != "" {
+		o.contentRange = aws.ToString(out.ContentRange)
+	}
+	return o, nil
 }
 
 func (b *bucket) Delete(ctx context.Context, key string) error {
@@ -100,12 +126,32 @@ func (b *bucket) Exists(ctx context.Context, key string) (bool, error) {
 	return err == nil, err
 }
 
-func (b *bucket) URL(ctx context.Context, key string, ttl time.Duration) (string, error) {
-	req, err := b.presign.PresignGetObject(ctx, &s3.GetObjectInput{Bucket: &b.name, Key: &key}, s3.WithPresignExpires(ttl))
+func (b *bucket) URL(ctx context.Context, key string, ttl time.Duration, o URLOption) (string, error) {
+	in := &s3.GetObjectInput{Bucket: &b.name, Key: &key}
+	t := contentType(key, o.Name)
+	if t != "application/octet-stream" {
+		in.ResponseContentType = &t
+	}
+	switch {
+	case o.Name != "":
+		in.ResponseContentDisposition = aws.String(attachment(o.Name))
+	case !inline(t):
+		in.ResponseContentDisposition = aws.String("attachment")
+	}
+	req, err := b.presign.PresignGetObject(ctx, in, s3.WithPresignExpires(ttl))
 	if err != nil {
 		return "", fmt.Errorf("storage: presign: %w", err)
 	}
 	return req.URL, nil
+}
+
+func isUnsatisfiable(err error) bool {
+	var re *smithyhttp.ResponseError
+	if errors.As(err, &re) && re.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable {
+		return true
+	}
+	var api smithy.APIError
+	return errors.As(err, &api) && api.ErrorCode() == "InvalidRange"
 }
 
 func isNotFound(err error) bool {

@@ -55,6 +55,16 @@ func Download(key, name string) Response {
 	})
 }
 
+func Redirect(status int, url string) Response {
+	switch status {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,
+		http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		panic(fmt.Sprintf("api: Redirect with status %d", status))
+	}
+	return ResponseFunc(func(c *gin.Context) { c.Redirect(status, url) })
+}
+
 type message struct {
 	Message string `json:"message"`
 }

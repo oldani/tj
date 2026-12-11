@@ -63,9 +63,10 @@ func (i *Instance) health(c *gin.Context) {
 
 func signedFile(c *gin.Context) {
 	key := strings.TrimPrefix(c.Param("key"), "/")
-	if !storage.VerifyURL(c, key, c.Query("expires"), c.Query("signature")) {
+	name := c.Query("name")
+	if !storage.VerifyURL(c, key, c.Query("expires"), name, c.Query("signature")) {
 		api.Abort(http.StatusForbidden, "Invalid or expired signature.").Render(c)
 		return
 	}
-	api.File(key).Render(c)
+	api.Download(key, name).Render(c)
 }

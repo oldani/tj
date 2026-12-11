@@ -188,3 +188,12 @@ func TestParamUUID(t *testing.T) {
 		t.Errorf("bad id: %d %s", w.Code, w.Body)
 	}
 }
+
+func TestRedirect(t *testing.T) {
+	w, _ := respond(t, t.Context(), Redirect(http.StatusFound, "https://bucket.example/a.mp4?sig=1"))
+	if w.Code != http.StatusFound || w.Header().Get("Location") != "https://bucket.example/a.mp4?sig=1" {
+		t.Fatalf("got %d %q", w.Code, w.Header().Get("Location"))
+	}
+	mustPanic(t, "Redirect(200)", func() { Redirect(http.StatusOK, "/x") })
+	mustPanic(t, "Redirect(304)", func() { Redirect(http.StatusNotModified, "/x") })
+}
