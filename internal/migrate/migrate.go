@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 const Dir = "db/migrations"
@@ -45,12 +46,16 @@ func open(pool *pgxpool.Pool, app fs.FS) (*migrator, error) {
 	if err != nil {
 		return nil, err
 	}
+	locker, err := lock.NewPostgresSessionLocker(lock.WithLockTimeout(1, 900))
+	if err != nil {
+		return nil, err
+	}
 	m := &migrator{own: set{prefix: "tj/"}, db: stdlib.OpenDBFromPool(pool)}
 	m.own.Provider, err = goose.NewProvider(goose.DialectPostgres, m.db, fsys,
-		goose.WithTableName(ownVersionTable), goose.WithDisableGlobalRegistry(true))
+		goose.WithTableName(ownVersionTable), goose.WithDisableGlobalRegistry(true), goose.WithSessionLocker(locker))
 	if err == nil && app != nil {
 		m.app = &set{}
-		m.app.Provider, err = goose.NewProvider(goose.DialectPostgres, m.db, app)
+		m.app.Provider, err = goose.NewProvider(goose.DialectPostgres, m.db, app, goose.WithSessionLocker(locker))
 	}
 	if err != nil {
 		m.db.Close()

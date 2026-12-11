@@ -21,7 +21,9 @@ func main() {
 The binary (urfave/cli v3) has `serve` (default), `migrate up|down|status|create`,
 `queue work|failed|retry|forget|clear|schedule`, `version` and the
 app's [commands](commands.md). Migrations run only with an
-explicit `migrate up`.
+explicit `migrate up`, which holds a Postgres advisory lock, so two deploys
+running it at once take turns (the second waits up to 15 minutes). With
+PgBouncer in transaction mode, run `migrate up` against Postgres directly.
 
 tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
 `tj_job_schedules`, `tj_sessions` and `tj_tls_certs`. Their migrations ship inside tj, apply

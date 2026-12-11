@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
+	"testing/fstest"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/urfave/cli/v3"
@@ -83,4 +85,36 @@ func TestAuthNeedsUsersColumns(t *testing.T) {
 	tt.AssertReportedWhere(func(err error) bool {
 		return strings.Contains(err.Error(), "tj/auth needs a users table") && strings.Contains(err.Error(), "missing password_hash")
 	})
+}
+
+var slowMigration = fstest.MapFS{"20990101000000_slow.sql": {Data: []byte(
+	"-- +goose Up\nCREATE TABLE migrate_race (id int);\nSELECT pg_sleep(0.5);\n\n-- +goose Down\nDROP TABLE migrate_race;\n",
+)}}
+
+func bootSlowMigration(tt *tjtest.T, opts ...tj.BootOption) *tj.Instance {
+	tt.Helper()
+	dsn := tj.Configure(func(s *tj.Settings) { s.DatabaseURL = pg.Pool(tt.Ctx).Config().ConnString() })
+	inst, err := tj.New(newSettings).Migrations(slowMigration).Boot(tt.Ctx, tj.ModeTest, append(opts, dsn)...)
+	if err != nil {
+		tt.Fatal(err)
+	}
+	tt.Cleanup(inst.Close)
+	return inst
+}
+
+func TestConcurrentMigrateUpTakesTurns(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	inst := bootSlowMigration(tt)
+	var outs [2]strings.Builder
+	var errs [2]error
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Go(func() { errs[i] = inst.MigrateUp(tt.Ctx, &outs[i]) })
+	}
+	wg.Wait()
+	got := outs[0].String() + outs[1].String()
+	if errs[0] != nil || errs[1] != nil || strings.Count(got, "applied 20990101000000_slow.sql") != 1 || !strings.Contains(got, "no pending migrations") {
+		t.Fatalf("errs = %v, output:\n%s", errs, got)
+	}
 }
