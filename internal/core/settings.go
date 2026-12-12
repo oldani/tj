@@ -33,7 +33,6 @@ type Settings struct {
 	AllowedHosts   []string
 	TrustedProxies []string
 	CORSOrigins    []string
-	TLSDomains     []string
 	Storage        string
 	S3             S3
 	Workers        int
@@ -55,13 +54,11 @@ type Settings struct {
 
 func (s *Settings) TJ() *Settings { return s }
 
-func (s *Settings) TLS() bool { return len(s.TLSDomains) > 0 }
-
 func (s *Settings) HostAllowlist() []string {
 	if s.Mode == ModeTest || slices.Contains(s.AllowedHosts, "*") {
 		return nil
 	}
-	hosts := slices.Concat(s.AllowedHosts, s.TLSDomains)
+	hosts := slices.Clone(s.AllowedHosts)
 	if s.Mode == ModeDev {
 		hosts = append(hosts, "localhost", "127.0.0.1", "::1")
 	}

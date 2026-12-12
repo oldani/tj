@@ -28,7 +28,7 @@ PgBouncer in transaction mode, run `migrate up` against Postgres directly.
 are pending; they still start, so code can deploy ahead of its migrations.
 
 tj owns the tables its packages query: `tj_jobs`, `tj_failed_jobs`,
-`tj_job_schedules`, `tj_sessions` and `tj_tls_certs`. Their migrations ship inside tj, apply
+`tj_job_schedules` and `tj_sessions`. Their migrations ship inside tj, apply
 before yours on `migrate up`, are recorded in `tj_db_version` and show as
 `tj/…` in `migrate status`. They only go forward; `migrate down` rolls back
 your migrations only. After upgrading tj, `serve` and `queue work` refuse to
@@ -58,7 +58,7 @@ unparsable variable is reported at once at boot. The environment holds what diff
 per deployment; tuning values are fields set in code. From the environment: `SECRET_KEY` (≥ 32 chars; HKDF
 subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080), `ALLOWED_HOSTS`
 (required by `serve`; `.example.com` matches subdomains, `*` any), `TRUSTED_PROXIES`,
-`CORS_ORIGINS`, `TLS_DOMAINS`, `STORAGE` (`local`/`s3`), `S3_*`, `WORKERS` ([workers](jobs.md#workers)
+`CORS_ORIGINS`, `STORAGE` (`local`/`s3`), `S3_*`, `WORKERS` ([workers](jobs.md#workers)
 `serve` runs; 0) and `QUEUES` (priority order; every queue). Everything else
 (TTLs, limits, timeouts, CSP, log level) is a field set in code.
 

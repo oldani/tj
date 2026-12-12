@@ -3,6 +3,7 @@ package routes
 import (
 	"context"
 
+	"github.com/oldani/tj"
 	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/auth"
 	"github.com/oldani/tj/middleware"
@@ -19,7 +20,7 @@ func Register(ctx context.Context, r *api.Router) {
 		middleware.Recover,
 		middleware.AccessLog,
 		middleware.TrustedHosts(s.HostAllowlist()),
-		middleware.SecurityHeaders(s.CSP, s.TLS()),
+		middleware.SecurityHeaders(s.CSP, s.Mode == tj.ModeServe),
 		middleware.CORS(s.CORSOrigins),
 		middleware.CSRF(s.CORSOrigins),
 	)

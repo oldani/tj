@@ -87,7 +87,7 @@ func routes(ctx context.Context, root *Router) {
 		middleware.Recover,
 		middleware.AccessLog,
 		middleware.TrustedHosts(s.HostAllowlist()),
-		middleware.SecurityHeaders(s.CSP, s.TLS()),
+		middleware.SecurityHeaders(s.CSP, s.Mode == tj.ModeServe),
 		middleware.CORS(s.CORSOrigins),
 		middleware.CSRF(s.CORSOrigins, "/hooks/"),
 	)

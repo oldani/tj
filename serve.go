@@ -9,17 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"golang.org/x/crypto/acme/autocert"
-
 	"github.com/oldani/tj/internal/core"
 	"github.com/oldani/tj/internal/jobs"
-	"github.com/oldani/tj/pg"
 )
 
 func (i *Instance) serve(ctx context.Context) error {
 	s := i.settings
-	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 && !s.TLS() {
+	addr := ":" + s.Port
+	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 {
 		return &EnvError{Invalid: []string{"ALLOWED_HOSTS: required in serve mode (comma-separated hosts, or * for any)"}}
 	}
 	if err := i.checkSchema(ctx); err != nil {
@@ -46,22 +43,8 @@ func (i *Instance) serve(ctx context.Context) error {
 		srv.RegisterOnShutdown(drain)
 		return srv
 	}
-	var servers []*http.Server
-	if s.TLS() {
-		m := &autocert.Manager{
-			Prompt:     autocert.AcceptTOS,
-			HostPolicy: autocert.HostWhitelist(s.TLSDomains...),
-			Cache:      certCache{i},
-		}
-		https := newServer(":443", h)
-		https.TLSConfig = m.TLSConfig()
-
-		servers = append(servers, https, newServer(":80", m.HTTPHandler(nil)))
-		log.Info("listening", "https", ":443", "http", ":80", "domains", s.TLSDomains, "version", version)
-	} else {
-		servers = append(servers, newServer(":"+s.Port, h))
-		log.Info("listening", "addr", "http://localhost:"+s.Port, "mode", string(s.Mode), "version", version)
-	}
+	servers := []*http.Server{newServer(addr, h)}
+	log.Info("listening", "addr", addr, "mode", string(s.Mode), "version", version)
 	stopWorkers := i.startWorkers(ctx)
 	return errors.Join(runServers(ctx, servers, s.ShutdownTimeout, log), stopWorkers())
 }
@@ -109,12 +92,7 @@ func runServers(ctx context.Context, servers []*http.Server, timeout time.Durati
 	errc := make(chan error, len(servers))
 	for n, srv := range servers {
 		go func() {
-			var err error
-			if srv.TLSConfig != nil {
-				err = srv.ServeTLS(listeners[n], "", "")
-			} else {
-				err = srv.Serve(listeners[n])
-			}
+			err := srv.Serve(listeners[n])
 			if errors.Is(err, http.ErrServerClosed) {
 				err = nil
 			}
@@ -137,27 +115,4 @@ func runServers(ctx context.Context, servers []*http.Server, timeout time.Durati
 		}
 	}
 	return errors.Join(errs...)
-}
-
-type certCache struct{ inst *Instance }
-
-func (c certCache) ctx(ctx context.Context) context.Context { return c.inst.Attach(ctx) }
-
-func (c certCache) Get(ctx context.Context, key string) ([]byte, error) {
-	data, err := pg.Get[[]byte](c.ctx(ctx), `SELECT data FROM tj_tls_certs WHERE key = $1`, key)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, autocert.ErrCacheMiss
-	}
-	return data, err
-}
-
-func (c certCache) Put(ctx context.Context, key string, data []byte) error {
-	_, err := pg.Exec(c.ctx(ctx), `INSERT INTO tj_tls_certs (key, data, updated_at) VALUES ($1, $2, now())
-		ON CONFLICT (key) DO UPDATE SET data = excluded.data, updated_at = now()`, key, data)
-	return err
-}
-
-func (c certCache) Delete(ctx context.Context, key string) error {
-	_, err := pg.Exec(c.ctx(ctx), `DELETE FROM tj_tls_certs WHERE key = $1`, key)
-	return err
 }

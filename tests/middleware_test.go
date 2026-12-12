@@ -95,3 +95,15 @@ func TestRequestIDJoinsLogs(t *testing.T) {
 		t.Fatalf("long id kept %d bytes, want 128", len(long))
 	}
 }
+
+func TestSecurityHeadersHSTS(t *testing.T) {
+	for hsts, want := range map[bool]string{true: "max-age=63072000; includeSubDomains", false: ""} {
+		b := serveBare(t, func(_ context.Context, r *Router) {
+			r.Use(middleware.SecurityHeaders("", hsts))
+			r.GET("/ping", func(*gin.Context) Response { return NoContent() })
+		})
+		if got := b.get("/ping").Header().Get("Strict-Transport-Security"); got != want {
+			t.Errorf("hsts=%v: Strict-Transport-Security = %q, want %q", hsts, got, want)
+		}
+	}
+}

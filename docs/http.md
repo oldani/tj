@@ -22,8 +22,26 @@ The server limits how long a client may take to send its headers
 but not how long a body or response takes, so large uploads, downloads and
 streams aren't cut off. Behind a proxy, the proxy's timeouts apply too.
 
-The API lives under `/api`; everything else is the SPA. `TLS_DOMAINS` turns on
-Let's Encrypt (HTTPS on :443, redirects on :80).
+The API lives under `/api`; everything else is the SPA.
+
+### Behind a proxy
+
+tj speaks plain HTTP; a reverse proxy in front terminates TLS, which also lets
+several apps share one server. `serve` listens on `:PORT` (8080); give each
+app its own port and keep the ports private to the proxy.
+
+- Set `TRUSTED_PROXIES` to the proxy's address (`127.0.0.1` on the same host),
+  so the logged `ip` is the client's and not the proxy's.
+- `ALLOWED_HOSTS` is still required, and the proxy must pass the `Host` header
+  through (Caddy does; nginx needs `proxy_set_header Host $host`).
+- The template's `middleware.SecurityHeaders(s.CSP, s.Mode == tj.ModeServe)`
+  sends HSTS in serve mode; browsers ignore it over plain HTTP.
+
+```
+# Caddyfile: Caddy gets the certificates
+api.example.com   { reverse_proxy 127.0.0.1:8080 }
+admin.example.com { reverse_proxy 127.0.0.1:8081 }
+```
 
 ## Handlers — `tj/api` (dot-imported)
 

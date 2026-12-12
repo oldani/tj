@@ -36,7 +36,6 @@ func Defaults() Settings {
 		AllowedHosts:   core.List(EnvOr("ALLOWED_HOSTS", "")),
 		TrustedProxies: core.List(EnvOr("TRUSTED_PROXIES", "")),
 		CORSOrigins:    core.List(EnvOr("CORS_ORIGINS", "")),
-		TLSDomains:     core.List(EnvOr("TLS_DOMAINS", "")),
 		Storage:        strings.ToLower(EnvOr("STORAGE", "local")),
 		S3: S3Settings{
 			Endpoint:  EnvOr("S3_ENDPOINT", ""),

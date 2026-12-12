@@ -33,7 +33,7 @@ func TestSecurityHeaders(t *testing.T) {
 		}
 	}
 	if res.Header.Get("Strict-Transport-Security") != "" {
-		t.Error("HSTS without TLS")
+		t.Error("HSTS outside serve mode")
 	}
 }
 
