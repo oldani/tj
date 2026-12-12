@@ -49,6 +49,19 @@ ships a binary with no UI. From the app's root:
 `.agents/` and `skills-lock.json` stay at the root. `main.go` still embeds
 `web/dist`.
 
+### Optional: domain and integration packages go in `internal/`
+
+The template's `AGENTS.md` now puts the app's own packages under `internal/`
+(`internal/orders/`, `internal/billing/`), so the root keeps only tj's folders
+(`commands/`, `db/`, `handlers/`, `jobs/`, `routes/`, `services/`,
+`settings/`, `tests/`) and `web/`. To follow it:
+
+1. `git mv` each domain and integration package into `internal/`.
+2. Update imports from `<module>/<pkg>` to `<module>/internal/<pkg>`, then run
+   `tj fmt && tj lint && go test ./...`.
+3. In `AGENTS.md`, change the `<integration>/` and `<domain>/` rows of "Where
+   code goes" to `internal/<integration>/` and `internal/<domain>/`.
+
 ### Required: TLS is gone; run behind a reverse proxy
 
 tj no longer gets its own certificates or listens on :443 and :80. A proxy such

@@ -49,5 +49,5 @@ go test ./...                   # black-box tests in tests/ (needs Docker)
 | `jobs/<feature>.go` | background jobs (`queue.Define`); list each in `jobs.All`, periodic ones in `jobs.Schedule` |
 | `commands/` | CLI commands, registered in `main.go` and `tests/main_test.go`; results to `cmd.Root().Writer`, messages to `ErrWriter` |
 | `tests/` | black-box HTTP and command tests with `tjtest` |
-| `<integration>/` | one package per external API (`billing/`, `search/`, …) |
-| `<domain>/` | plain functions taking `ctx` first (`orders.Place(ctx, …)`) |
+| `internal/<integration>/` | one package per external API (`internal/billing/`, `internal/search/`, …) |
+| `internal/<domain>/` | plain functions taking `ctx` first (`orders.Place(ctx, …)`) |
