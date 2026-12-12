@@ -66,4 +66,6 @@ checks that every doc it names exists.
 Generated apps keep their copy of the template, so a change they need to make
 goes into [CHANGELOG.md](CHANGELOG.md) in the same commit. That covers template
 edits, breaking API or settings changes, new tj migrations and deploy changes.
-Add the entry under today's date and mark it Required, Optional or Note.
+Add the entry under `## Unreleased` at the top, creating it if needed, and mark
+it Required, Optional or Note. When tagging a release, rename that heading to
+the version and date: `## v0.2.0 (2026-12-20)`.
