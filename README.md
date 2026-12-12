@@ -62,3 +62,8 @@ in `internal/jobs` and the `tj` CLI in `cmd/tj`.
 The project template lives in `cmd/tj/template` (`*.tmpl` files use `[[ ]]`
 delimiters). Its `AGENTS.md.tmpl` routes agents to `docs/`; a test in `cmd/tj`
 checks that every doc it names exists.
+
+Generated apps keep their copy of the template, so a change they need to make
+goes into [CHANGELOG.md](CHANGELOG.md) in the same commit. That covers template
+edits, breaking API or settings changes, new tj migrations and deploy changes.
+Add the entry under today's date and mark it Required, Optional or Note.
