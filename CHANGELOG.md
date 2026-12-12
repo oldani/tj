@@ -14,6 +14,41 @@ your `go.mod`, oldest first.
 
 ## 2026-12-12
 
+### Required: the frontend's npm project moved into `web/`
+
+`tj dev`, `tj build`, `tj lint` and `tj fmt` now run npm, Vite, oxlint, oxfmt
+and `tsc` inside `web/`, and look for `web/package.json` to decide whether the
+app has a frontend. Without this change they skip the frontend, and `tj build`
+ships a binary with no UI. From the app's root:
+
+1. Move the npm project:
+   `git mv package.json package-lock.json vite.config.ts tsconfig.json oxlint.config.ts .oxfmtrc.json web/`,
+   then `rm -rf node_modules && (cd web && npm install)`.
+2. In `web/vite.config.ts`, delete `root: "web",` and change the `@` alias to
+   `new URL("./src", import.meta.url)`. Drop `web/` from any other path in it.
+3. In `web/tsconfig.json`, set `"@/*": ["./src/*"]` and
+   `"include": ["src", "file-routes.d.ts", "vitest-setup.ts", "vite.config.ts"]`.
+4. In `web/oxlint.config.ts` and `web/.oxfmtrc.json`, drop the `web/` prefix
+   from `ignorePatterns` (`"dist/**"`, `"file-routes.d.ts"`).
+5. In `.gitignore`, change `/node_modules/` to `/web/node_modules/`. In
+   `.dockerignore`, change `node_modules` to `web/node_modules`.
+6. In the `Dockerfile`, replace the `web` stage's first lines with:
+
+   ```dockerfile
+   FROM node:26 AS web
+   WORKDIR /src/web
+   COPY web/package.json web/package-lock.json ./
+   RUN npm ci
+   COPY web ./
+   RUN npm run build
+   ```
+
+7. In `AGENTS.md`, say that `web/` has its own `package.json` and npm commands
+   run there.
+
+`.agents/` and `skills-lock.json` stay at the root. `main.go` still embeds
+`web/dist`.
+
 ### Required: TLS is gone; run behind a reverse proxy
 
 tj no longer gets its own certificates or listens on :443 and :80. A proxy such

@@ -40,7 +40,7 @@ func cmdDev() error {
 		),
 	}}
 	if hasFrontend() {
-		procs = append(procs, &proc{name: "web", color: "\033[35m", cmd: exec.Command("npm", "run", "dev", "--", "--clearScreen=false")})
+		procs = append(procs, &proc{name: "web", color: "\033[35m", cmd: webCmd("npm", "run", "dev", "--", "--clearScreen=false")})
 	}
 
 	return supervise(procs)
@@ -150,16 +150,23 @@ func (p *proc) start(mu *sync.Mutex) error {
 	return nil
 }
 
+const webDir = "web"
+
 func hasFrontend() bool {
-	_, err := os.Stat("package.json")
-	return err == nil
+	return fileExists(filepath.Join(webDir, "package.json"))
+}
+
+func webCmd(name string, args ...string) *exec.Cmd {
+	cmd := exec.Command(name, args...)
+	cmd.Dir = webDir
+	return cmd
 }
 
 func restoreGitkeep() {
 	if !hasFrontend() {
 		return
 	}
-	keep := filepath.Join("web", "dist", ".gitkeep")
+	keep := filepath.Join(webDir, "dist", ".gitkeep")
 	if _, err := os.Stat(keep); errors.Is(err, os.ErrNotExist) {
 		_ = os.MkdirAll(filepath.Dir(keep), 0o755)
 		_ = os.WriteFile(keep, nil, 0o644)

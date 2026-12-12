@@ -2,11 +2,10 @@
 [[- if not .APIOnly]]
 
 FROM node:26 AS web
-WORKDIR /src
-COPY package.json package-lock.json ./
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
 RUN npm ci
-COPY vite.config.ts tsconfig.json ./
-COPY web ./web
+COPY web ./
 RUN npm run build
 [[- end]]
 

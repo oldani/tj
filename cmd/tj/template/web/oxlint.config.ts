@@ -8,7 +8,7 @@ export default defineConfig({
     correctness: "error",
     suspicious: "warn",
   },
-  ignorePatterns: ["web/dist/**", "web/file-routes.d.ts"],
+  ignorePatterns: ["dist/**", "file-routes.d.ts"],
   settings: solidV2.settings,
   rules: {
     ...solidV2.rules,

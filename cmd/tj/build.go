@@ -19,8 +19,8 @@ func cmdBuild() error {
 	}
 	defer restoreGitkeep()
 	if hasFrontend() {
-		step("npm run build")
-		if err := runCmd("npm", "run", "build"); err != nil {
+		step("npm run build (web)")
+		if err := cmdIn(webDir, "npm", "run", "build").Run(); err != nil {
 			return err
 		}
 	}
@@ -76,18 +76,27 @@ func mainPackages() ([]binary, error) {
 }
 
 func cmdLint() error {
-	checks := [][]string{{"go", "tool", "golangci-lint", "run", "./..."}}
+	type check struct {
+		dir  string
+		args []string
+	}
+	checks := []check{{".", []string{"go", "tool", "golangci-lint", "run", "./..."}}}
 	if hasFrontend() {
 		checks = append(checks,
-			[]string{nodeBin("oxlint"), "--deny-warnings"},
-			[]string{nodeBin("tsc"), "--noEmit", "-p", "."},
+			check{webDir, []string{nodeBin("oxlint"), "--deny-warnings"}},
+			check{webDir, []string{nodeBin("tsc"), "--noEmit", "-p", "."}},
 		)
 	}
 	var failed []string
 	for _, c := range checks {
-		step("%s %s", path.Base(c[0]), strings.Join(c[1:], " "))
-		if err := runCmd(c[0], c[1:]...); err != nil {
-			failed = append(failed, path.Base(c[0]))
+		name := path.Base(c.args[0])
+		where := ""
+		if c.dir != "." {
+			where = " (" + c.dir + ")"
+		}
+		step("%s %s%s", name, strings.Join(c.args[1:], " "), where)
+		if err := cmdIn(c.dir, c.args[0], c.args[1:]...).Run(); err != nil {
+			failed = append(failed, name)
 		}
 	}
 	step("nocomments")
@@ -118,8 +127,8 @@ func cmdFmt() error {
 		return err
 	}
 	if hasFrontend() {
-		step("oxfmt")
-		return runCmd(nodeBin("oxfmt"))
+		step("oxfmt (web)")
+		return cmdIn(webDir, nodeBin("oxfmt")).Run()
 	}
 	return nil
 }

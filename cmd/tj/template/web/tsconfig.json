@@ -11,7 +11,7 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "paths": {
-      "@/*": ["./web/src/*"]
+      "@/*": ["./src/*"]
     },
     "noEmit": true,
 
@@ -19,5 +19,5 @@
     "skipLibCheck": true,
     "types": ["vite/client", "node"]
   },
-  "include": ["web/src", "web/file-routes.d.ts", "web/vitest-setup.ts", "vite.config.ts"]
+  "include": ["src", "file-routes.d.ts", "vitest-setup.ts", "vite.config.ts"]
 }

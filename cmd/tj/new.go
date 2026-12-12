@@ -19,7 +19,7 @@ import (
 //go:embed all:template
 var templates embed.FS
 
-var spaOnly = []string{"web", "package.json.tmpl", "vite.config.ts", "tsconfig.json", "oxlint.config.ts", ".oxfmtrc.json", ".agents", "skills-lock.json"}
+var spaOnly = []string{"web", ".agents", "skills-lock.json"}
 
 type project struct {
 	Module    string
@@ -80,8 +80,7 @@ func cmdNew(args []string) error {
 
 	in := func(name string, args ...string) error {
 		step("%s %s", name, strings.Join(args, " "))
-		cmd := cmdIn(dir, name, args...)
-		return cmd.Run()
+		return cmdIn(dir, name, args...).Run()
 	}
 	if err := in("git", "init", "-q"); err != nil {
 		return err
@@ -90,7 +89,8 @@ func cmdNew(args []string) error {
 		return err
 	}
 	if !p.APIOnly {
-		if err := in("npm", "install", "--no-fund", "--no-audit"); err != nil {
+		step("npm install (web)")
+		if err := cmdIn(filepath.Join(dir, webDir), "npm", "install", "--no-fund", "--no-audit").Run(); err != nil {
 			return err
 		}
 	}
