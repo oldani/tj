@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"runtime"
 	"runtime/debug"
@@ -92,12 +93,14 @@ func (a *App) builtins(open opener) []*cli.Command {
 		{
 			Name:   "serve",
 			Usage:  "Run the HTTP server",
+			Flags:  []cli.Flag{addrFlag()},
 			Action: a.serveAction(ModeServe),
 		},
 		{
 			Name:   "dev",
 			Usage:  "Run the HTTP server in dev mode (used by tj dev)",
 			Hidden: true,
+			Flags:  []cli.Flag{addrFlag()},
 			Action: a.serveAction(ModeDev),
 		},
 		{
@@ -179,12 +182,22 @@ func (a *App) serveAction(mode Mode) cli.ActionFunc {
 		if cmd.Args().Present() {
 			return &usageError{err: fmt.Errorf("unknown command %q", cmd.Args().First()), command: cmd.Root().Name}
 		}
+		addr := cmd.String("addr")
+		if addr != "" {
+			if _, _, err := net.SplitHostPort(addr); err != nil {
+				return &usageError{err: fmt.Errorf("--addr %q: want host:port, like 127.0.0.1:8080", addr), command: cmd.FullName()}
+			}
+		}
 		i, err := a.Boot(ctx, mode)
 		if err != nil {
 			return err
 		}
-		return i.serve(ctx)
+		return i.serve(ctx, addr)
 	}
+}
+
+func addrFlag() cli.Flag {
+	return &cli.StringFlag{Name: "addr", Usage: "address to listen on, like 127.0.0.1:8080 (default: :PORT)"}
 }
 
 func withInstance(open opener, full bool, fn func(ctx context.Context, i *Instance, cmd *cli.Command) error) cli.ActionFunc {

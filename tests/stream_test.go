@@ -186,7 +186,6 @@ func TestStreamHeartbeatsAndEndsOnShutdown(t *testing.T) {
 	ln.Close()
 	t.Setenv("SECRET_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("DATABASE_URL", "postgres://tj@127.0.0.1:1/tj")
-	t.Setenv("PORT", port)
 	t.Setenv("ALLOWED_HOSTS", "*")
 	dir := t.TempDir()
 
@@ -213,7 +212,7 @@ func TestStreamHeartbeatsAndEndsOnShutdown(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- app.Command().Run(ctx, []string{"app", "serve"}) }()
+	go func() { served <- app.Command().Run(ctx, []string{"app", "serve", "--addr", "127.0.0.1:" + port}) }()
 
 	start := time.Now()
 	for conn, err := net.Dial("tcp", "127.0.0.1:"+port); ; conn, err = net.Dial("tcp", "127.0.0.1:"+port) {

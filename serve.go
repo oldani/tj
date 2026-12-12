@@ -13,9 +13,11 @@ import (
 	"github.com/oldani/tj/internal/jobs"
 )
 
-func (i *Instance) serve(ctx context.Context) error {
+func (i *Instance) serve(ctx context.Context, addr string) error {
 	s := i.settings
-	addr := ":" + s.Port
+	if addr == "" {
+		addr = ":" + s.Port
+	}
 	if s.Mode == ModeServe && len(s.AllowedHosts) == 0 {
 		return &EnvError{Invalid: []string{"ALLOWED_HOSTS: required in serve mode (comma-separated hosts, or * for any)"}}
 	}

@@ -233,6 +233,7 @@ func TestCommandExitCodes(t *testing.T) {
 		{args: []string{"flags", "--nope"}, code: 2, stderr: "Incorrect usage: flag provided but not defined: -nope\n"},
 		{args: []string{"flags"}, code: 2, stderr: "Incorrect usage: Required flag \"days\" not set\n"},
 		{args: []string{"migrate", "create"}, code: 2, stderr: "Incorrect usage: a migration name is required\nRun 'tests.test migrate create --help' for usage.\n"},
+		{args: []string{"serve", "--addr", "8080"}, code: 2, stderr: "Incorrect usage: --addr \"8080\": want host:port, like 127.0.0.1:8080\nRun 'tests.test serve --help' for usage.\n"},
 		{args: []string{"tpyo"}, code: 2, stderr: "Incorrect usage: unknown command \"tpyo\"\nRun 'tests.test --help' for usage.\n"},
 	} {
 		ctx := tc.ctx

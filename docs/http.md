@@ -27,8 +27,8 @@ The API lives under `/api`; everything else is the SPA.
 ### Behind a proxy
 
 tj speaks plain HTTP; a reverse proxy in front terminates TLS, which also lets
-several apps share one server. `serve` listens on `:PORT` (8080); give each
-app its own port and keep the ports private to the proxy.
+several apps share one server. `serve` listens on `:PORT` (8080), or on
+`--addr`: bind to `127.0.0.1` so the app is reachable only through the proxy.
 
 - Set `TRUSTED_PROXIES` to the proxy's address (`127.0.0.1` on the same host),
   so the logged `ip` is the client's and not the proxy's.
@@ -41,6 +41,11 @@ app its own port and keep the ports private to the proxy.
 # Caddyfile: Caddy gets the certificates
 api.example.com   { reverse_proxy 127.0.0.1:8080 }
 admin.example.com { reverse_proxy 127.0.0.1:8081 }
+```
+
+```sh
+api serve --addr 127.0.0.1:8080
+admin serve --addr 127.0.0.1:8081
 ```
 
 ## Handlers — `tj/api` (dot-imported)
