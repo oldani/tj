@@ -1,18 +1,14 @@
-package nocomments_test
+package main_test
 
 import (
-	"errors"
-	"go/scanner"
-	"os"
-	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
-
-	"github.com/oldani/tj/cmd/tj/internal/nocomments"
 )
 
-func TestCheck(t *testing.T) {
-	files := map[string]string{
+func TestLintRejectsComments(t *testing.T) {
+	t.Parallel()
+	dir := project(t, map[string]string{
 		"a.go": "package a\n\n" +
 			"//go:build linux\n\n" +
 			"// doc\n" +
@@ -36,29 +32,15 @@ func TestCheck(t *testing.T) {
 		".hidden/h.go":        "package h // skipped\n",
 		"_old/o.go":           "package o // skipped\n",
 		"sub/s.go":            "package s\n\nvar s = 1 /* nested dir */\n",
-	}
-	root := t.TempDir()
-	for name, src := range files {
-		p := filepath.Join(root, name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, []byte(src), 0o644); err != nil {
-			t.Fatal(err)
+	})
+	out, _ := tj(t, dir, nil, "lint")
+	var got []string
+	for line := range strings.SplitSeq(out, "\n") {
+		if strings.HasSuffix(line, "comments are not allowed") {
+			got = append(got, line)
 		}
 	}
-
-	got, err := nocomments.Check(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var lines []string
-	for _, v := range got {
-		rel, _ := filepath.Rel(root, v.Pos.Filename)
-		v.Pos.Filename = filepath.ToSlash(rel)
-		lines = append(lines, v.String())
-	}
-	slices.Sort(lines)
+	slices.Sort(got)
 	want := []string{
 		"a.go:12:1: comments are not allowed",
 		"a.go:20:1: comments are not allowed",
@@ -66,17 +48,19 @@ func TestCheck(t *testing.T) {
 		"a.go:9:11: comments are not allowed",
 		"sub/s.go:3:11: comments are not allowed",
 	}
-	if !slices.Equal(lines, want) {
-		t.Fatalf("got:\n%v\nwant:\n%v", lines, want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("got:\n%v\nwant:\n%v\noutput:\n%s", got, want, out)
+	}
+	if !strings.Contains(out, "lint failed:") || !strings.Contains(out, "nocomments") {
+		t.Fatalf("lint didn't fail on comments:\n%s", out)
 	}
 }
 
-func TestCheckParseError(t *testing.T) {
-	root := t.TempDir()
-	if err := os.WriteFile(filepath.Join(root, "bad.go"), []byte("package"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := nocomments.Check(root); !errors.As(err, new(scanner.ErrorList)) {
-		t.Fatalf("err = %v, want a parse error", err)
+func TestLintFailsOnUnparsableGo(t *testing.T) {
+	t.Parallel()
+	dir := project(t, map[string]string{"bad.go": "package"})
+	out, err := tj(t, dir, nil, "lint")
+	if err == nil || !strings.Contains(out, "bad.go") || !strings.HasSuffix(out, "nocomments") {
+		t.Fatalf("tj lint = %v\n%s", err, out)
 	}
 }

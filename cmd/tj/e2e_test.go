@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"io"
@@ -21,8 +21,7 @@ func TestE2E(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "tj")
-	runIn(t, ".", nil, "go", "build", "-o", bin, ".")
+	bin := tjBin
 
 	for _, tc := range []struct {
 		name  string

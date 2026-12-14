@@ -1,4 +1,4 @@
-package main
+package main_test
 
 import (
 	"encoding/json/v2"
@@ -26,25 +26,9 @@ func main() {
 }
 `
 
-func envProject(t *testing.T, dotenv string) (dumpFile string) {
-	t.Helper()
-	dir := t.TempDir()
-	for name, src := range map[string]string{"go.mod": "module dumper\n\ngo 1.27\n", "main.go": envDumper, ".env": dotenv} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Chdir(dir)
-	return filepath.Join(dir, "env.json")
-}
-
 func TestForwardedCommandsGetDotenv(t *testing.T) {
-	keys := []string{"A", "B", "C", "D", "E", "SHELL", "TJ_UNSET"}
-	t.Setenv("SHELL", "from the shell")
-	for _, k := range keys[:5] {
-		t.Cleanup(func() { os.Unsetenv(k) })
-	}
-	dump := envProject(t, `
+	t.Parallel()
+	dir := project(t, map[string]string{"main.go": envDumper, ".env": `
 # comment
 A=1
 export B = two words # trailing comment
@@ -52,9 +36,11 @@ C="quoted # not a comment\nnext"
 D='single $literal'
 E=
 SHELL=from .env
-`)
-	if err := run(append([]string{dump}, keys...)); err != nil {
-		t.Fatal(err)
+`})
+	dump := filepath.Join(dir, "env.json")
+	env := []string{"SHELL=from the shell", "A", "B", "C", "D", "E", "TJ_UNSET"}
+	if out, err := tj(t, dir, env, dump, "A", "B", "C", "D", "E", "SHELL", "TJ_UNSET"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
 	}
 	data, err := os.ReadFile(dump)
 	if err != nil {
@@ -83,10 +69,11 @@ SHELL=from .env
 }
 
 func TestBrokenDotenvStopsBeforeTheApp(t *testing.T) {
-	dump := envProject(t, "A=1\nNOEQUALS\n")
-	t.Cleanup(func() { os.Unsetenv("A") })
-	if err := run([]string{dump, "A"}); err == nil {
-		t.Fatal("ran with a broken .env")
+	t.Parallel()
+	dir := project(t, map[string]string{"main.go": envDumper, ".env": "A=1\nNOEQUALS\n"})
+	dump := filepath.Join(dir, "env.json")
+	if out, err := tj(t, dir, []string{"A"}, dump, "A"); err == nil {
+		t.Fatalf("ran with a broken .env:\n%s", out)
 	}
 	if _, err := os.Stat(dump); !os.IsNotExist(err) {
 		t.Fatalf("the app ran: %v", err)
