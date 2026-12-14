@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,7 +48,10 @@ func Check(hash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
-var dummyHash = []byte("$2a$12$jnmYfRYQQjSAew5JGYG5P.e7Garsw4IwxVM3OXTi6h7mGYEAngz9C")
+var dummyHash = sync.OnceValue(func() []byte {
+	h, _ := bcrypt.GenerateFromPassword([]byte("unknown email"), bcryptCost)
+	return h
+})
 
 func Attempt(ctx context.Context, email, password string) (uuid.UUID, error) {
 	type row struct {
@@ -56,7 +60,7 @@ func Attempt(ctx context.Context, email, password string) (uuid.UUID, error) {
 	}
 	u, err := pg.Get[row](ctx, `SELECT id, password_hash FROM users WHERE email = $1`, NormalizeEmail(email))
 	if errors.Is(err, pgx.ErrNoRows) {
-		_ = bcrypt.CompareHashAndPassword(dummyHash, []byte(password))
+		_ = bcrypt.CompareHashAndPassword(dummyHash(), []byte(password))
 		return uuid.Nil, ErrInvalidCredentials
 	}
 	if err != nil {
