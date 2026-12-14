@@ -209,7 +209,7 @@ func TestServedTypesDontDependOnTheMachine(t *testing.T) {
 		if err := storage.Put(ctx(tt), key, strings.NewReader("x")); err != nil {
 			t.Fatal(err)
 		}
-		if ct := tt.Client.Get("/api/files/"+key).AssertStatus(http.StatusOK).Header.Get("Content-Type"); ct != want {
+		if ct := tt.Client.Get("/api/files/" + key).AssertStatus(http.StatusOK).Header.Get("Content-Type"); ct != want {
 			t.Errorf("%s: Content-Type = %q, want %q", key, ct, want)
 		}
 	}
