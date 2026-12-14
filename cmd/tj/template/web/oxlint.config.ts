@@ -12,9 +12,6 @@ export default defineConfig({
   settings: solidV2.settings,
   rules: {
     ...solidV2.rules,
-    "import/no-unassigned-import": [
-      "warn",
-      { allow: ["**/*.css", "@testing-library/jest-dom/vitest"] },
-    ],
+    "import/no-unassigned-import": ["warn", { allow: ["**/*.css"] }],
   },
 });

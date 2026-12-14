@@ -30,6 +30,16 @@ streaming the file through the app. The browser sees the bucket's URL, and
 types other than images (not SVG), audio, video, fonts and PDFs download as
 attachments instead of showing inline. Local disk is unchanged.
 
+### Optional: new apps have no frontend unit tests
+
+New apps test through `tests/` only. They no longer ship
+`web/src/components/Field.test.tsx`, `web/vitest-setup.ts`, the `test` script,
+or `vitest`, `jsdom`, `@solidjs/testing-library` and `@testing-library/jest-dom`.
+To match, delete those, then in `web/vite.config.ts` import `defineConfig` from
+`"vite"` and drop the `test` block; drop `vitest-setup.ts` from `include` in
+`web/tsconfig.json` and `@testing-library/jest-dom/vitest` from the
+`import/no-unassigned-import` rule in `web/oxlint.config.ts`.
+
 ## v0.1.0 (2026-12-12)
 
 ### Required: the frontend's npm project moved into `web/`

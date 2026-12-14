@@ -54,7 +54,7 @@ Nothing in the left column exists in 2.0.
 Also:
 
 - Reads lag writes: `setX(1); x()` still returns the old value until the
-  microtask or `flush()`. In tests, `flush()` before asserting.
+  microtask or `flush()`.
 - No writes inside a memo, effect compute, or component body (dev throws).
   Write from event handlers, `onSettled`, or actions.
 - No reactive reads at the top of a component body; read in JSX, a memo, an

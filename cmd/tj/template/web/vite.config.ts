@@ -4,7 +4,7 @@ import solid from "@solidjs/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { fileRoutes } from "filesystem-routing/vite";
 import { compression, defineAlgorithm } from "vite-plugin-compression2";
-import { defineConfig } from "vitest/config";
+import { defineConfig } from "vite";
 
 export default defineConfig({
   optimizeDeps: { exclude: ["@ui-sdk/core"] },
@@ -43,11 +43,5 @@ export default defineConfig({
       "/api": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
       "/_tj": { target: `http://localhost:${process.env.PORT ?? 8080}`, changeOrigin: false },
     },
-  },
-  test: {
-    environment: "jsdom",
-    globals: false,
-    setupFiles: ["./vitest-setup.ts"],
-    isolate: false,
   },
 });
