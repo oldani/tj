@@ -22,6 +22,14 @@ all of them to finish, then claims again, and exits when nothing is ready. A
 slow job holds its round's other slots until it finishes. Jobs dispatched by
 running jobs still run before it exits. `tt.RunJobs()` is unchanged.
 
+### Note: `File` and `Download` redirect to S3
+
+With `STORAGE=s3`, `File` and `Download` answer `404` for a missing key and
+otherwise redirect (`302`) to a presigned URL that lasts an hour, instead of
+streaming the file through the app. The browser sees the bucket's URL, and
+types other than images (not SVG), audio, video, fonts and PDFs download as
+attachments instead of showing inline. Local disk is unchanged.
+
 ## v0.1.0 (2026-12-12)
 
 ### Required: the frontend's npm project moved into `web/`

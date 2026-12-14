@@ -96,13 +96,10 @@ binary get it too. `storage.ExtensionFor(ctype)` goes the other way
 (`"audio/ogg; codecs=opus"` → `"ogg"`, `""` if unknown) for naming files you
 download rather than receive as uploads.
 
-Files tj serves get a sandboxing CSP, but files the bucket serves directly don't.
-So S3 objects and presigned URLs are attachments unless they are images (not
-SVG), audio, video, fonts or PDFs. To show other types inline, serve them
-through tj or from a separate origin that you treat as untrusted.
-
-`File`/`Download` answer Range requests on both disks. On S3, tj asks the bucket
-for just the requested range and, if S3 fails, returns the error before sending
-anything; requests for several ranges, or with `If-Range`, get the whole file.
-To let the bucket serve a large file itself, return
-`Redirect(http.StatusFound, url)` with a presigned `URL`.
+On local disk, `File`/`Download` serve the file from tj with a sandboxing CSP
+and answer Range requests. On S3 they answer `404` for a missing key, and
+otherwise redirect (`302`) to a presigned URL that lasts an hour, so the bucket
+serves the file, ranges included. The bucket sends no CSP, so S3 objects and
+presigned URLs are attachments unless they are images (not SVG), audio, video,
+fonts or PDFs. To show other types inline, serve them from a separate origin
+that you treat as untrusted.

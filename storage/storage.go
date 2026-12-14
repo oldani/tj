@@ -8,8 +8,6 @@ import (
 	"io/fs"
 	"mime"
 	"net/http"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/oldani/tj/internal/core"
@@ -101,22 +99,17 @@ func attachment(name string) string {
 	return mime.FormatMediaType("attachment", map[string]string{"filename": name})
 }
 
+const redirectTTL = time.Hour
+
 func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 	ctx := r.Context()
 	if err := checkKey(key); err != nil {
 		return err
 	}
-	var rc io.ReadCloser
-	var err error
 	if b, ok := From(ctx).(*bucket); ok {
-		rc, err = b.open(ctx, key, singleRange(r))
-		if errors.Is(err, errUnsatisfiable) {
-			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
-			return nil
-		}
-	} else {
-		rc, err = From(ctx).Get(ctx, key)
+		return b.redirect(w, r, key, name)
 	}
+	rc, err := From(ctx).Get(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -130,21 +123,7 @@ func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	h.Set("Cache-Control", "private, no-cache")
 
-	status := http.StatusOK
-	switch f := rc.(type) {
-	case *object:
-		h.Set("Accept-Ranges", "bytes")
-		if !f.mod.IsZero() {
-			h.Set("Last-Modified", f.mod.UTC().Format(http.TimeFormat))
-		}
-		if f.size >= 0 {
-			h.Set("Content-Length", strconv.FormatInt(f.size, 10))
-		}
-		if f.contentRange != "" {
-			h.Set("Content-Range", f.contentRange)
-			status = http.StatusPartialContent
-		}
-	case io.ReadSeeker:
+	if f, ok := rc.(io.ReadSeeker); ok {
 		var mod time.Time
 		if st, ok := rc.(interface{ Stat() (fs.FileInfo, error) }); ok {
 			if fi, err := st.Stat(); err == nil {
@@ -154,19 +133,11 @@ func Serve(w http.ResponseWriter, r *http.Request, key, name string) error {
 		http.ServeContent(w, r, "", mod, f)
 		return nil
 	}
-	w.WriteHeader(status)
+	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		_, _ = io.Copy(w, rc)
 	}
 	return nil
-}
-
-func singleRange(r *http.Request) string {
-	rng := r.Header.Get("Range")
-	if !strings.HasPrefix(rng, "bytes=") || strings.Contains(rng, ",") || r.Header.Get("If-Range") != "" {
-		return ""
-	}
-	return rng
 }
 
 func checkKey(key string) error {

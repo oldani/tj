@@ -193,3 +193,47 @@ func TestUploadTooLarge(t *testing.T) {
 		t.Fatal("oversized upload stored")
 	}
 }
+
+func TestServedTypesDontDependOnTheMachine(t *testing.T) {
+	t.Parallel()
+	tt := tjtest.New(t)
+	for key, want := range map[string]string{
+		"t/voice.opus": "audio/ogg",
+		"t/a.aac":      "audio/aac",
+		"t/a.AMR":      "audio/amr",
+		"t/a.m4a":      "audio/mp4",
+		"t/a.3gp":      "video/3gpp",
+		"t/a.mov":      "video/quicktime",
+		"t/noext":      "application/octet-stream",
+	} {
+		if err := storage.Put(ctx(tt), key, strings.NewReader("x")); err != nil {
+			t.Fatal(err)
+		}
+		if ct := tt.Client.Get("/api/files/"+key).AssertStatus(http.StatusOK).Header.Get("Content-Type"); ct != want {
+			t.Errorf("%s: Content-Type = %q, want %q", key, ct, want)
+		}
+	}
+
+	if err := storage.Put(ctx(tt), "t/blob", strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	if ct := tt.Client.Get("/api/download/t/blob").AssertStatus(http.StatusOK).Header.Get("Content-Type"); ct != "text/plain; charset=utf-8" {
+		t.Errorf("a key without a type takes the download name's: Content-Type = %q", ct)
+	}
+}
+
+func TestExtensionFor(t *testing.T) {
+	t.Parallel()
+	for ctype, want := range map[string]string{
+		"audio/ogg; codecs=opus": "ogg",
+		"image/jpeg":             "jpg",
+		"video/3gpp":             "3gp",
+		"AUDIO/AAC":              "aac",
+		"x/unknown":              "",
+		"":                       "",
+	} {
+		if got := storage.ExtensionFor(ctype); got != want {
+			t.Errorf("ExtensionFor(%q) = %q, want %q", ctype, got, want)
+		}
+	}
+}

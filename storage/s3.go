@@ -70,44 +70,32 @@ func (b *bucket) Put(ctx context.Context, key string, r io.Reader) error {
 	return err
 }
 
-var errUnsatisfiable = errors.New("storage: range not satisfiable")
-
-type object struct {
-	io.ReadCloser
-	size         int64
-	mod          time.Time
-	contentRange string
-}
-
-func (o *object) Size() int64 { return o.size }
-
 func (b *bucket) Get(ctx context.Context, key string) (io.ReadCloser, error) {
-	return b.open(ctx, key, "")
-}
-
-func (b *bucket) open(ctx context.Context, key, rng string) (*object, error) {
-	in := &s3.GetObjectInput{Bucket: &b.name, Key: &key}
-	if rng != "" {
-		in.Range = &rng
-	}
-	out, err := b.client.GetObject(ctx, in)
+	out, err := b.client.GetObject(ctx, &s3.GetObjectInput{Bucket: &b.name, Key: &key})
 	if isNotFound(err) {
 		return nil, ErrNotFound
-	}
-	if rng != "" && isUnsatisfiable(err) {
-		return nil, errUnsatisfiable
 	}
 	if err != nil {
 		return nil, err
 	}
-	o := &object{ReadCloser: out.Body, size: -1, mod: aws.ToTime(out.LastModified)}
-	if out.ContentLength != nil {
-		o.size = *out.ContentLength
+	return out.Body, nil
+}
+
+func (b *bucket) redirect(w http.ResponseWriter, r *http.Request, key, name string) error {
+	ctx := r.Context()
+	if ok, err := b.Exists(ctx, key); err != nil || !ok {
+		if err == nil {
+			err = ErrNotFound
+		}
+		return err
 	}
-	if rng != "" {
-		o.contentRange = aws.ToString(out.ContentRange)
+	u, err := b.URL(ctx, key, redirectTTL, URLOption{Name: name})
+	if err != nil {
+		return err
 	}
-	return o, nil
+	w.Header().Set("Cache-Control", "private, no-store")
+	http.Redirect(w, r, u, http.StatusFound)
+	return nil
 }
 
 func (b *bucket) Delete(ctx context.Context, key string) error {
@@ -143,15 +131,6 @@ func (b *bucket) URL(ctx context.Context, key string, ttl time.Duration, o URLOp
 		return "", fmt.Errorf("storage: presign: %w", err)
 	}
 	return req.URL, nil
-}
-
-func isUnsatisfiable(err error) bool {
-	var re *smithyhttp.ResponseError
-	if errors.As(err, &re) && re.HTTPStatusCode() == http.StatusRequestedRangeNotSatisfiable {
-		return true
-	}
-	var api smithy.APIError
-	return errors.As(err, &api) && api.ErrorCode() == "InvalidRange"
 }
 
 func isNotFound(err error) bool {
