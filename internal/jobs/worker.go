@@ -41,7 +41,6 @@ type row struct {
 
 type worker struct {
 	WorkOptions
-	once   bool
 	base   context.Context
 	jobCtx context.Context
 	stop   context.CancelCauseFunc
@@ -54,19 +53,16 @@ type worker struct {
 	active map[uuid.UUID]context.CancelCauseFunc
 }
 
-var afterClaim = func() {}
-
 var (
 	errShutdown  = errors.New("queue: the worker shut down before the job finished")
 	errLeaseLost = errors.New("queue: another worker took over the job")
 )
 
-func newWorker(ctx context.Context, opts WorkOptions, once bool) *worker {
+func newWorker(ctx context.Context, opts WorkOptions) *worker {
 	opts.Workers = max(opts.Workers, 1)
 	base := context.WithoutCancel(ctx)
 	w := &worker{
 		WorkOptions: opts,
-		once:        once,
 		base:        base,
 		log:         core.Logger(ctx),
 		jobs:        RegistryOf(ctx),
@@ -78,48 +74,63 @@ func newWorker(ctx context.Context, opts WorkOptions, once bool) *worker {
 }
 
 func Work(ctx context.Context, opts WorkOptions) error {
-	return newWorker(ctx, opts, false).run(ctx)
+	w := newWorker(ctx, opts)
+	wake := make(chan struct{}, 1)
+	var bg sync.WaitGroup
+	defer bg.Wait()
+	bg.Go(func() { w.listen(ctx, wake) })
+	if s := w.jobs.Schedule(); len(s) > 0 {
+		bg.Go(func() { runSchedule(ctx, w.log, s) })
+	}
+	return w.run(ctx, func() error { return w.loop(ctx, wake) })
 }
 
 func WorkOnce(ctx context.Context, opts WorkOptions) error {
-	return newWorker(ctx, opts, true).run(ctx)
+	w := newWorker(ctx, opts)
+	return w.run(ctx, func() error { return w.rounds(ctx) })
 }
 
-func (w *worker) run(ctx context.Context) error {
+func (w *worker) run(ctx context.Context, work func() error) error {
 	defer w.stop(nil)
+	heartbeatCtx, stopHeartbeat := context.WithCancel(w.base)
+	var hb sync.WaitGroup
+	hb.Go(func() { w.heartbeat(heartbeatCtx) })
+	err := work()
+	w.drain(core.From(ctx).ShutdownTimeout)
+	stopHeartbeat()
+	hb.Wait()
+	return err
+}
 
-	bgCtx, stopBg := context.WithCancel(w.base)
-	var bg sync.WaitGroup
-	bg.Go(func() { w.heartbeat(bgCtx) })
-	wake := make(chan struct{}, 1)
-	if !w.once {
-		bg.Go(func() { w.listen(ctx, wake) })
-		if s := w.jobs.Schedule(); len(s) > 0 {
-			bg.Go(func() { runSchedule(ctx, w.log, s) })
+func (w *worker) rounds(ctx context.Context) error {
+	for ctx.Err() == nil {
+		rows, err := w.claim(w.Workers)
+		for _, r := range rows {
+			w.start(r)
+		}
+		if err != nil {
+			return fmt.Errorf("queue: claim jobs: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		for w.running() > 0 && ctx.Err() == nil {
+			select {
+			case <-ctx.Done():
+			case <-w.done:
+			}
 		}
 	}
-
-	err := w.loop(ctx, wake)
-	w.drain(core.From(ctx).ShutdownTimeout)
-	stopBg()
-	bg.Wait()
-	return err
+	return nil
 }
 
 func (w *worker) loop(ctx context.Context, wake <-chan struct{}) error {
 	failures := 0
 	for ctx.Err() == nil {
-		claimed := 0
-		idle := w.running() == 0
 		if free := w.Workers - w.running(); free > 0 {
 			rows, err := w.claim(free)
 			for _, r := range rows {
 				w.start(r)
-			}
-			claimed = len(rows)
-			afterClaim()
-			if err != nil && w.once {
-				return fmt.Errorf("queue: claim jobs: %w", err)
 			}
 			if err != nil {
 				failures++
@@ -129,12 +140,9 @@ func (w *worker) loop(ctx context.Context, wake <-chan struct{}) error {
 				continue
 			}
 			failures = 0
-			if claimed == free {
+			if len(rows) == free {
 				continue
 			}
-		}
-		if w.once && idle && claimed == 0 {
-			return nil
 		}
 		select {
 		case <-ctx.Done():
@@ -248,25 +256,22 @@ func (w *worker) process(ctx context.Context, r row) {
 	case errors.Is(cause, errLeaseLost):
 		log.Warn("job lost", "err", cause, took)
 	case err == nil:
-		if w.settle(log, `DELETE FROM tj_jobs WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
+		if w.finish(log, r) {
 			log.Info("job done", took)
 		}
 	case errors.Is(cause, errShutdown):
-		if w.settle(log, `UPDATE tj_jobs SET run_at = now(), attempts = attempts - 1, lease = NULL
-			WHERE id = $1 AND lease = $2`, r.ID, r.Lease) {
+		if w.reschedule(log, r, `run_at = now(), attempts = attempts - 1`) {
 			log.Warn("job interrupted; released for another worker", took)
 		}
 	case errors.As(err, &release):
-		if w.settle(log, `UPDATE tj_jobs SET run_at = now() + $3::interval, attempts = attempts - 1, lease = NULL
-			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, max(release.delay, 0)) {
+		if w.reschedule(log, r, `run_at = now() + $3::interval, attempts = attempts - 1`, max(release.delay, 0)) {
 			log.Info("job released", "delay", release.delay.String(), took)
 		}
 	case errors.As(err, &fail) || r.Attempts >= d.opts.Tries:
 		w.fail(r, d, err, log, took)
 	default:
 		wait := d.opts.backoff(r.Attempts)
-		if w.settle(log, `UPDATE tj_jobs SET run_at = now() + $3::interval, last_error = $4, lease = NULL
-			WHERE id = $1 AND lease = $2`, r.ID, r.Lease, wait, err.Error()) {
+		if w.reschedule(log, r, `run_at = now() + $3::interval, last_error = $4`, wait, err.Error()) {
 			log.Warn("job will retry", errAttrs(err, "retry_in", wait.String(), took)...)
 		}
 	}
@@ -294,10 +299,27 @@ func (w *worker) decode(r row) (*Def, any, error) {
 	return d, args, err
 }
 
-func (w *worker) settle(log *slog.Logger, sql string, args ...any) bool {
+const claimed = `id = $1 AND lease = $2`
+
+func (w *worker) finish(log *slog.Logger, r row) bool {
+	return w.settle(log, r, `DELETE FROM tj_jobs WHERE `+claimed)
+}
+
+func (w *worker) reschedule(log *slog.Logger, r row, set string, args ...any) bool {
+	return w.settle(log, r, `UPDATE tj_jobs SET `+set+`, lease = NULL WHERE `+claimed, args...)
+}
+
+func (w *worker) moveToFailed(log *slog.Logger, r row, err error) bool {
+	return w.settle(log, r, `WITH j AS (DELETE FROM tj_jobs WHERE `+claimed+`
+			RETURNING id, queue, job, payload, attempts, created_at)
+		INSERT INTO tj_failed_jobs (id, queue, job, payload, attempts, error, created_at)
+		SELECT id, queue, job, payload, attempts, $3, created_at FROM j`, err.Error())
+}
+
+func (w *worker) settle(log *slog.Logger, r row, sql string, args ...any) bool {
 	ctx, cancel := context.WithTimeout(w.base, settleTimeout)
 	defer cancel()
-	n, err := pg.Exec(ctx, sql, args...)
+	n, err := pg.Exec(ctx, sql, append([]any{r.ID, r.Lease}, args...)...)
 	switch {
 	case err != nil:
 		log.Error("queue: save the job's result", "err", err)
@@ -314,10 +336,7 @@ func (w *worker) fail(r row, d *Def, err error, log *slog.Logger, attrs ...any) 
 	if errors.As(err, &fail) {
 		err = fail.err
 	}
-	if !w.settle(log, `WITH j AS (DELETE FROM tj_jobs WHERE id = $1 AND lease = $2
-			RETURNING id, queue, job, payload, attempts, created_at)
-		INSERT INTO tj_failed_jobs (id, queue, job, payload, attempts, error, created_at)
-		SELECT id, queue, job, payload, attempts, $3, created_at FROM j`, r.ID, r.Lease, err.Error()) {
+	if !w.moveToFailed(log, r, err) {
 		return
 	}
 	log.Error("job failed", errAttrs(err, attrs...)...)

@@ -13,6 +13,15 @@ after it. To update, apply every section newer than the version in your
 - **Optional**: new apps get this from the template, and existing apps can copy it.
 - **Note**: something changed in behavior; you don't have to do anything.
 
+## Unreleased
+
+### Note: `queue work --once` runs jobs in rounds
+
+With `--workers` above 1, `--once` claims up to that many ready jobs, waits for
+all of them to finish, then claims again, and exits when nothing is ready. A
+slow job holds its round's other slots until it finishes. Jobs dispatched by
+running jobs still run before it exits. `tt.RunJobs()` is unchanged.
+
 ## v0.1.0 (2026-12-12)
 
 ### Required: the frontend's npm project moved into `web/`
