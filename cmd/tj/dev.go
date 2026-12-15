@@ -21,9 +21,11 @@ func cmdDev() error {
 	defer restoreGitkeep()
 	restoreGitkeep()
 
-	step("docker compose up -d --wait db")
-	if err := runCmd("docker", "compose", "up", "-d", "--wait", "db"); err != nil {
-		return fmt.Errorf("start the database: %w", err)
+	if fileExists("compose.yaml") {
+		step("docker compose up -d --wait")
+		if err := runCmd("docker", "compose", "up", "-d", "--wait"); err != nil {
+			return fmt.Errorf("start compose services: %w", err)
+		}
 	}
 
 	procs := []*proc{{

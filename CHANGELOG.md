@@ -15,6 +15,13 @@ after it. To update, apply every section newer than the version in your
 
 ## Unreleased
 
+### Note: `tj dev` starts every compose service
+
+`tj dev` runs `docker compose up -d --wait` without naming `db`, so every
+service in `compose.yaml` starts with it. Put services you don't want running
+in development under a compose `profiles:` entry. Without a `compose.yaml`,
+`tj dev` skips Docker.
+
 ### Note: `queue work --once` runs jobs in rounds
 
 With `--workers` above 1, `--once` claims up to that many ready jobs, waits for
