@@ -49,6 +49,7 @@ go tool golangci-lint fmt ./...                   # gofumpt + goimports
 go test -short ./...                              # everything that doesn't need Docker
 go test ./tests/                                  # tj as apps use it, against postgres:19 (Docker)
 go test -run TestE2E ./cmd/tj                     # tj new → lint → fmt → go test → build
+go test -run TestDev ./cmd/tj                     # tj dev with real air and Procfile.dev
 TJ_REPLACE=$PWD go run ./cmd/tj new example.com/x # scaffold against this checkout
 ```
 
