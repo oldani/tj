@@ -15,6 +15,13 @@ after it. To update, apply every section newer than the version in your
 
 ## Unreleased
 
+### Note: `tj dev` runs the processes in `Procfile.dev`
+
+Each `name: command` line in `Procfile.dev` runs next to Go and Vite, through
+`sh -c` from the project root with `.env` loaded, and its output is prefixed
+with its name. `go` and `web` are reserved. See
+[the app docs](docs/app.md#development).
+
 ### Note: `tj dev` starts every compose service
 
 `tj dev` runs `docker compose up -d --wait` without naming `db`, so every

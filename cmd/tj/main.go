@@ -12,7 +12,8 @@ const usage = `tj — Go APIs with Gin, pgx and Postgres, plus an optional Solid
 
 Usage:
   tj new <module> [--api-only]   Create a project in ./<name>
-  tj dev                         Run Postgres, the Go server (live reload) and Vite
+  tj dev                         Run compose services, the Go server (live reload), Vite
+                                 and the processes in Procfile.dev
   tj build                       Build the frontend and bin/<name> for . and each main package in cmd/
   tj lint                        Run golangci-lint, nocomments, oxlint and tsc --noEmit
   tj fmt                         Format Go (gofumpt) and TypeScript (oxfmt)

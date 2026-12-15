@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -16,6 +18,10 @@ import (
 
 func cmdDev() error {
 	if err := loadDotenv(".env"); err != nil {
+		return err
+	}
+	extras, err := readProcfile(procfile)
+	if err != nil {
 		return err
 	}
 	defer restoreGitkeep()
@@ -29,8 +35,7 @@ func cmdDev() error {
 	}
 
 	procs := []*proc{{
-		name:  "go",
-		color: "\033[36m",
+		name: "go",
 		cmd: exec.Command("go", "tool", "air",
 			"-build.cmd", "go build -o ./tmp/app .",
 			"-build.entrypoint", "./tmp/app",
@@ -42,10 +47,62 @@ func cmdDev() error {
 		),
 	}}
 	if hasFrontend() {
-		procs = append(procs, &proc{name: "web", color: "\033[35m", cmd: webCmd("npm", "run", "dev", "--", "--clearScreen=false")})
+		procs = append(procs, &proc{name: "web", cmd: webCmd("npm", "run", "dev", "--", "--clearScreen=false")})
+	}
+	procs = append(procs, extras...)
+	for i, p := range procs {
+		p.color = colors[i%len(colors)]
 	}
 
 	return supervise(procs)
+}
+
+const procfile = "Procfile.dev"
+
+var (
+	colors   = []string{"\033[36m", "\033[35m", "\033[33m", "\033[32m", "\033[34m", "\033[31m"}
+	reserved = map[string]bool{"go": true, "web": true}
+	procName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+)
+
+func readProcfile(name string) ([]*proc, error) {
+	f, err := os.Open(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var procs []*proc
+	seen := map[string]bool{}
+	sc := bufio.NewScanner(f)
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		pname, command, ok := strings.Cut(line, ":")
+		pname, command = strings.TrimSpace(pname), strings.TrimSpace(command)
+		switch {
+		case !ok:
+			return nil, fmt.Errorf("%s:%d: want \"name: command\"", name, n)
+		case !procName.MatchString(pname):
+			return nil, fmt.Errorf("%s:%d: %q is not a valid name (letters, digits, - and _)", name, n, pname)
+		case reserved[pname]:
+			return nil, fmt.Errorf("%s:%d: %q is reserved by tj dev", name, n, pname)
+		case seen[pname]:
+			return nil, fmt.Errorf("%s:%d: %q is defined twice", name, n, pname)
+		case command == "":
+			return nil, fmt.Errorf("%s:%d: %q has no command", name, n, pname)
+		}
+		seen[pname] = true
+		procs = append(procs, &proc{name: pname, cmd: exec.Command("sh", "-c", command)})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return procs, nil
 }
 
 const shutdownGrace = 10 * time.Second
@@ -55,12 +112,16 @@ func supervise(procs []*proc) error {
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
 
+	width := 0
+	for _, p := range procs {
+		width = max(width, len(p.name))
+	}
 	var mu sync.Mutex
 	exited := make(chan *proc, len(procs))
 	var started []*proc
 	var first error
 	for _, p := range procs {
-		if err := p.start(&mu); err != nil {
+		if err := p.start(&mu, width); err != nil {
 			first = err
 			break
 		}
@@ -122,7 +183,7 @@ type proc struct {
 	done        sync.WaitGroup
 }
 
-func (p *proc) start(mu *sync.Mutex) error {
+func (p *proc) start(mu *sync.Mutex, width int) error {
 	p.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p.cmd.Env = append(os.Environ(), "FORCE_COLOR=1")
 	stdout, err := p.cmd.StdoutPipe()
@@ -137,7 +198,7 @@ func (p *proc) start(mu *sync.Mutex) error {
 		return fmt.Errorf("start %s: %w", p.name, err)
 	}
 	p.pgid = p.cmd.Process.Pid
-	prefix := fmt.Sprintf("%s%-4s│\033[0m ", p.color, p.name)
+	prefix := fmt.Sprintf("%s%-*s │\033[0m ", p.color, width, p.name)
 	for _, r := range []io.Reader{stdout, stderr} {
 		p.done.Go(func() {
 			sc := bufio.NewScanner(r)

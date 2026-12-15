@@ -27,7 +27,7 @@ changes don't reach this app any other way.
 ## Commands
 
 ```sh
-tj dev                          # Postgres (Docker) + Go with live reload[[if not .APIOnly]] + Vite[[end]]
+tj dev                          # Postgres (Docker) + Go with live reload[[if not .APIOnly]] + Vite[[end]] + Procfile.dev
 tj migrate up                   # apply migrations; never automatic
 tj migrate create <name>        # new SQL migration in db/migrations
 tj queue work                   # run jobs in a separate process (`tj dev` already runs WORKERS)

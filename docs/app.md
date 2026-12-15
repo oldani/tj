@@ -103,3 +103,28 @@ func From(c context.Context) *Services { return tj.ServicesOf[Services](c) }
   swap a field before its first request:
   `services.From(tt.Ctx).Geocoder = fakeGeocoder{}`, or point a client at an
   `httptest.Server`.
+
+## Development
+
+`tj dev` loads `.env`, runs `docker compose up -d --wait` when there's a
+`compose.yaml`, then runs the Go server under air, Vite when there's a `web/`,
+and each process in `Procfile.dev`:
+
+```
+# Procfile.dev
+ml:  cd ml && uv run uvicorn app:api --reload --port 8001
+bot: cd bot && npm run dev
+```
+
+Each line is `name: command`; blank lines and `#` comments are skipped. Names
+use letters, digits, `-` and `_`, and `go` and `web` are reserved for tj's own
+processes. Commands run through `sh -c` from the project root with `.env` in
+their environment, so `cd dir && …` works. Each process's output is prefixed
+with its name; the process reloads itself (`--reload`, `node --watch`) if it
+needs to. Ctrl-C stops every process; a second Ctrl-C kills them.
+
+Every service in `compose.yaml` starts with `tj dev`. Put the ones you only
+want sometimes under a compose `profiles:` entry.
+
+`Procfile.dev` is for development only. `tj build` and the Dockerfile build
+the Go binaries; deploying anything else is up to the app.
