@@ -15,6 +15,12 @@ after it. To update, apply every section newer than the version in your
 
 ## Unreleased
 
+### Note: `tj dev` keeps running when a process exits
+
+When the Go server, Vite or a `Procfile.dev` process exits, `tj dev` prints
+`tj: <name> exited` and keeps the others running instead of stopping
+everything. Only Ctrl-C ends `tj dev`, and it exits 0.
+
 ### Note: `tj dev` runs the processes in `Procfile.dev`
 
 Each `name: command` line in `Procfile.dev` runs next to Go and Vite, through

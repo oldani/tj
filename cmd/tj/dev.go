@@ -54,7 +54,8 @@ func cmdDev() error {
 		p.color = colors[i%len(colors)]
 	}
 
-	return supervise(procs)
+	supervise(procs)
+	return nil
 }
 
 const procfile = "Procfile.dev"
@@ -107,7 +108,7 @@ func readProcfile(name string) ([]*proc, error) {
 
 const shutdownGrace = 10 * time.Second
 
-func supervise(procs []*proc) error {
+func supervise(procs []*proc) {
 	sig := make(chan os.Signal, 2)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
@@ -117,13 +118,17 @@ func supervise(procs []*proc) error {
 		width = max(width, len(p.name))
 	}
 	var mu sync.Mutex
+	report := func(format string, args ...any) {
+		mu.Lock()
+		defer mu.Unlock()
+		fmt.Fprintf(os.Stdout, "tj: "+format+"\n", args...)
+	}
 	exited := make(chan *proc, len(procs))
 	var started []*proc
-	var first error
 	for _, p := range procs {
 		if err := p.start(&mu, width); err != nil {
-			first = err
-			break
+			report("%v", err)
+			continue
 		}
 		started = append(started, p)
 		go func() {
@@ -141,38 +146,30 @@ func supervise(procs []*proc) error {
 	}
 	var force <-chan time.Time
 	stopping := false
-	stop := func(s syscall.Signal) {
-		stopping = true
-		signalAll(s)
-		force = time.After(shutdownGrace)
-	}
-	if first != nil {
-		stop(syscall.SIGINT)
-	}
-
-	for running := len(started); running > 0; {
+	for running := len(started); !stopping || running > 0; {
 		select {
 		case s := <-sig:
 			if stopping {
 				signalAll(syscall.SIGKILL)
-			} else {
-				stop(s.(syscall.Signal))
+				continue
 			}
+			stopping = true
+			signalAll(s.(syscall.Signal))
+			force = time.After(shutdownGrace)
 		case p := <-exited:
 			running--
-			if !stopping {
-
-				if p.err != nil {
-					first = fmt.Errorf("%s exited: %w", p.name, p.err)
-				}
-				stop(syscall.SIGINT)
+			switch {
+			case stopping:
+			case p.err != nil:
+				report("%s exited: %v", p.name, p.err)
+			default:
+				report("%s exited", p.name)
 			}
 		case <-force:
 			signalAll(syscall.SIGKILL)
 		}
 	}
 	signalAll(syscall.SIGKILL)
-	return first
 }
 
 type proc struct {

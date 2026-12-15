@@ -121,7 +121,10 @@ use letters, digits, `-` and `_`, and `go` and `web` are reserved for tj's own
 processes. Commands run through `sh -c` from the project root with `.env` in
 their environment, so `cd dir && …` works. Each process's output is prefixed
 with its name; the process reloads itself (`--reload`, `node --watch`) if it
-needs to. Ctrl-C stops every process; a second Ctrl-C kills them.
+needs to. A process that exits or fails to start is reported
+(`tj: ml exited: exit status 1`) and the others keep running; it isn't
+restarted. Only Ctrl-C ends `tj dev`: it stops every process, and a second
+Ctrl-C kills them.
 
 Every service in `compose.yaml` starts with `tj dev`. Put the ones you only
 want sometimes under a compose `profiles:` entry.

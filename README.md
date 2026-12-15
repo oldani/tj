@@ -20,7 +20,7 @@ open http://localhost:5173
 | Command | What it does |
 |---|---|
 | `tj new <module> [--api-only]` | Scaffold `./<name>`, `git init`, `go mod tidy`, `npm install`, random `SECRET_KEY` in `.env` |
-| `tj dev` | `docker compose up -d --wait` (every service in `compose.yaml`, if there is one) → `go tool air` (runs the app's `dev` command) → Vite → each process in `Procfile.dev`; prefixed output; Ctrl-C stops all |
+| `tj dev` | `docker compose up -d --wait` (every service in `compose.yaml`, if there is one) → `go tool air` (runs the app's `dev` command) → Vite → each process in `Procfile.dev`; prefixed output; a process that exits doesn't stop the others; Ctrl-C stops all |
 | `tj build` | `npm run build` → `go build -trimpath -ldflags "-X …version=<git describe>"` for `.` → `bin/<name>` and each main package under `cmd/` → `bin/<dir>` |
 | `tj lint` | golangci-lint + nocomments (no Go comments except `//go:` and `//nolint:`) + oxlint + `tsc --noEmit` |
 | `tj fmt` | `golangci-lint fmt` (gofumpt) + oxfmt |

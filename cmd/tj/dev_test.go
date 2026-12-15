@@ -114,6 +114,7 @@ type devRun struct {
 	t     *testing.T
 	cmd   *exec.Cmd
 	lines chan string
+	ended chan error
 	mu    sync.Mutex
 	seen  []string
 }
@@ -132,7 +133,8 @@ func startDev(t *testing.T, dir string, env []string) *devRun {
 		t.Fatal(err)
 	}
 	_ = w.Close()
-	d := &devRun{t: t, cmd: cmd, lines: make(chan string, 1024)}
+	d := &devRun{t: t, cmd: cmd, lines: make(chan string, 1024), ended: make(chan error, 1)}
+	go func() { d.ended <- cmd.Wait() }()
 	go func() {
 		defer close(d.lines)
 		defer r.Close()
@@ -142,11 +144,8 @@ func startDev(t *testing.T, dir string, env []string) *devRun {
 		}
 	}()
 	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Signal(syscall.SIGINT)
-			_ = cmd.Process.Signal(syscall.SIGINT)
-			_ = cmd.Wait()
-		}
+		_ = cmd.Process.Signal(syscall.SIGINT)
+		_ = cmd.Process.Signal(syscall.SIGINT)
 	})
 	return d
 }
@@ -197,8 +196,6 @@ func (d *devRun) interrupt() {
 	if err := d.cmd.Process.Signal(syscall.SIGINT); err != nil {
 		d.t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- d.cmd.Wait() }()
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
@@ -210,7 +207,7 @@ func (d *devRun) interrupt() {
 	}()
 	timeout := time.After(8 * time.Second)
 	select {
-	case err := <-done:
+	case err := <-d.ended:
 		if err != nil {
 			d.t.Fatalf("tj dev after Ctrl-C: %v\n%s", err, d.output())
 		}
@@ -268,6 +265,35 @@ func TestDevCtrlCStopsEveryProcess(t *testing.T) {
 	if !d.saw("a  │ stopped") {
 		t.Fatalf("a was not interrupted:\n%s", d.output())
 	}
+}
+
+func TestDevKeepsRunningWhenAProcessExits(t *testing.T) {
+	t.Parallel()
+	dir := devProject(t, map[string]string{
+		"Procfile.dev": "ml: echo up; exit 3\nbot: sleep 1; echo still-here; sleep 30\n",
+	})
+	d := startDev(t, dir, nil)
+	d.waitFor("tj: ml exited: exit status 3", firstBuild)
+	d.waitFor("bot │ still-here", 10*time.Second)
+	d.waitFor("go  │ app ready", firstBuild)
+	d.interrupt()
+}
+
+func TestDevRunsUntilCtrlCWhenProcfileProcessesHaveExited(t *testing.T) {
+	t.Parallel()
+	dir := devProject(t, map[string]string{
+		"Procfile.dev": "a: exit 0\nb: no-such-command-tj\n",
+	})
+	d := startDev(t, dir, nil)
+	d.waitFor("tj: a exited", firstBuild)
+	d.waitFor("tj: b exited: exit status 127", 10*time.Second)
+	d.waitFor("go │ app ready", firstBuild)
+	select {
+	case err := <-d.ended:
+		t.Fatalf("tj dev ended before Ctrl-C: %v\n%s", err, d.output())
+	case <-time.After(time.Second):
+	}
+	d.interrupt()
 }
 
 func TestDevRejectsABadProcfile(t *testing.T) {
