@@ -21,7 +21,10 @@ import (
 	"github.com/oldani/tj/queue"
 )
 
-var version = "dev"
+var (
+	version = "dev"
+	mode    = string(ModeServe)
+)
 
 type App struct {
 	name       string

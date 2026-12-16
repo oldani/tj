@@ -76,7 +76,7 @@ func (a *App) open(ctx context.Context, full bool) (*Instance, func(), error) {
 	if full {
 		boot = a.Boot
 	}
-	i, err := boot(ctx, ModeServe, WithLogger(func(_ *slog.Logger, s *Settings) *slog.Logger {
+	i, err := boot(ctx, Mode(mode), WithLogger(func(_ *slog.Logger, s *Settings) *slog.Logger {
 		return textLogger(os.Stderr, s.LogLevel, term.IsTerminal(int(os.Stderr.Fd())))
 	}))
 	if err != nil {
@@ -94,14 +94,7 @@ func (a *App) builtins(open opener) []*cli.Command {
 			Name:   "serve",
 			Usage:  "Run the HTTP server",
 			Flags:  []cli.Flag{addrFlag()},
-			Action: a.serveAction(ModeServe),
-		},
-		{
-			Name:   "dev",
-			Usage:  "Run the HTTP server in dev mode (used by tj dev)",
-			Hidden: true,
-			Flags:  []cli.Flag{addrFlag()},
-			Action: a.serveAction(ModeDev),
+			Action: a.serveAction,
 		},
 		{
 			Name:  "migrate",
@@ -177,23 +170,21 @@ func wrapCommands(c *cli.Command) {
 	}
 }
 
-func (a *App) serveAction(mode Mode) cli.ActionFunc {
-	return func(ctx context.Context, cmd *cli.Command) error {
-		if cmd.Args().Present() {
-			return &usageError{err: fmt.Errorf("unknown command %q", cmd.Args().First()), command: cmd.Root().Name}
-		}
-		addr := cmd.String("addr")
-		if addr != "" {
-			if _, _, err := net.SplitHostPort(addr); err != nil {
-				return &usageError{err: fmt.Errorf("--addr %q: want host:port, like 127.0.0.1:8080", addr), command: cmd.FullName()}
-			}
-		}
-		i, err := a.Boot(ctx, mode)
-		if err != nil {
-			return err
-		}
-		return i.serve(ctx, addr)
+func (a *App) serveAction(ctx context.Context, cmd *cli.Command) error {
+	if cmd.Args().Present() {
+		return &usageError{err: fmt.Errorf("unknown command %q", cmd.Args().First()), command: cmd.Root().Name}
 	}
+	addr := cmd.String("addr")
+	if addr != "" {
+		if _, _, err := net.SplitHostPort(addr); err != nil {
+			return &usageError{err: fmt.Errorf("--addr %q: want host:port, like 127.0.0.1:8080", addr), command: cmd.FullName()}
+		}
+	}
+	i, err := a.Boot(ctx, Mode(mode))
+	if err != nil {
+		return err
+	}
+	return i.serve(ctx, addr)
 }
 
 func addrFlag() cli.Flag {

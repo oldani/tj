@@ -72,11 +72,19 @@ func TestE2E(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(dir, "cmd", "hello", "main.go"), []byte(hello), 0o644); err != nil {
 				t.Fatal(err)
 			}
+			addModeCommand(t, dir, "example.com/e2e/"+tc.name)
 			runIn(t, dir, nil, "git", "add", "-A")
-			runIn(t, dir, nil, "git", append(git, "commit", "-qm", "cmd/hello")...)
+			runIn(t, dir, nil, "git", append(git, "commit", "-qm", "cmd/hello and mode")...)
+			if got := lastLine(runIn(t, dir, nil, bin, "mode")); got != "dev" {
+				t.Fatalf("tj mode = %q, want dev", got)
+			}
 			runIn(t, dir, nil, bin, "build")
 			if out := runIn(t, dir, nil, filepath.Join(dir, "bin", "hello")); out != "hello" {
 				t.Fatalf("bin/hello = %q", out)
+			}
+			binEnv := []string{"SECRET_KEY=0123456789abcdef0123456789abcdef", "DATABASE_URL=postgres://tj@127.0.0.1:1/tj?connect_timeout=1"}
+			if got := lastLine(runIn(t, dir, binEnv, filepath.Join(dir, "bin", tc.name), "mode")); got != "serve" {
+				t.Fatalf("bin/%s mode = %q, want serve", tc.name, got)
 			}
 
 			out := runIn(t, dir, nil, filepath.Join(dir, "bin", tc.name), "version")
@@ -92,6 +100,51 @@ func TestE2E(t *testing.T) {
 			}
 		})
 	}
+}
+
+func addModeCommand(t *testing.T, dir, module string) {
+	t.Helper()
+	src := `package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/urfave/cli/v3"
+
+	"` + module + `/settings"
+)
+
+func modeCommand() *cli.Command {
+	return &cli.Command{
+		Name:  "mode",
+		Usage: "Print the mode the app booted in",
+		Action: func(ctx context.Context, cmd *cli.Command) error {
+			_, err := fmt.Fprintln(cmd.Root().Writer, settings.Get(ctx).Mode)
+			return err
+		},
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "mode.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mainGo := filepath.Join(dir, "main.go")
+	data, err := os.ReadFile(mainGo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wired := strings.Replace(string(data), "Commands(commands.SetPassword())", "Commands(commands.SetPassword(), modeCommand())", 1)
+	if wired == string(data) {
+		t.Fatal("main.go: no Commands(commands.SetPassword()) to add the mode command to")
+	}
+	if err := os.WriteFile(mainGo, []byte(wired), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func lastLine(s string) string {
+	return s[strings.LastIndex(s, "\n")+1:]
 }
 
 func runIn(t *testing.T, dir string, env []string, name string, args ...string) string {

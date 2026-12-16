@@ -23,7 +23,7 @@ import (
 )
 
 func main() {
-	if len(os.Args) < 2 || os.Args[1] != "dev" {
+	if len(os.Args) < 2 || os.Args[1] != "serve" {
 		return
 	}
 	fmt.Println("app ready")

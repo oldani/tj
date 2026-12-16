@@ -18,7 +18,7 @@ Usage:
   tj lint                        Run golangci-lint, nocomments, oxlint and tsc --noEmit
   tj fmt                         Format Go (gofumpt) and TypeScript (oxfmt)
   tj version                     Print tj's version
-  tj <command> [args]            Run an app command: go run . <command> [args]
+  tj <command> [args]            Run an app command in dev mode: go run . <command> [args]
                                  (migrate up|down|status|create, users:set-password, …)
 `
 
@@ -79,8 +79,10 @@ func forward(args []string) error {
 	if err := loadDotenv(".env"); err != nil {
 		return err
 	}
-	return runCmd("go", append([]string{"run", "."}, args...)...)
+	return runCmd("go", append([]string{"run", "-ldflags=" + devLdflags, "."}, args...)...)
 }
+
+const devLdflags = "-X=github.com/oldani/tj.mode=dev"
 
 func runCmd(name string, args ...string) error {
 	cmd := exec.Command(name, args...)

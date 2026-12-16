@@ -13,6 +13,17 @@ after it. To update, apply every section newer than the version in your
 - **Optional**: new apps get this from the template, and existing apps can copy it.
 - **Note**: something changed in behavior; you don't have to do anything.
 
+## Unreleased
+
+### Note: commands run through `tj` boot in dev mode
+
+`tj migrate up`, `tj queue work`, `tj serve` and your own commands run through
+`tj` now boot in `tj.ModeDev`, like `tj dev`, so `settings.New` gets
+`tj.ModeDev`. Binaries from `go build` or `tj build`, and a plain `go run .`,
+still boot in `tj.ModeServe`. The hidden `dev` command is gone: `tj dev` runs
+`serve` on a binary built in dev mode. If you ran `go run . dev` yourself, run
+`tj serve`.
+
 ## v0.2.0 (2026-12-15)
 
 ### Note: `tj dev` keeps running when a process exits

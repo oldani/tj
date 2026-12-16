@@ -62,6 +62,12 @@ subkeys for JWTs and signed URLs), `DATABASE_URL`, `PORT` (8080; `serve --addr` 
 `serve` runs; 0) and `QUEUES` (priority order; every queue). Everything else
 (TTLs, limits, timeouts, CSP, log level) is a field set in code.
 
+`New` gets the mode the app booted in. `tj dev` and every command run through
+`tj` (`tj migrate up`, `tj queue work`, `tj serve`, your commands) boot in
+`tj.ModeDev`. A binary from `go build` or `tj build`, and a plain `go run .`,
+boot in `tj.ModeServe`. In production run the binary, not `tj`: `tj migrate up`
+against a production `DATABASE_URL` still boots with dev settings.
+
 ## Services
 
 Shared dependencies (API clients, SDKs, in-process state) are built once at boot

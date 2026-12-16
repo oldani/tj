@@ -37,9 +37,9 @@ func cmdDev() error {
 	procs := []*proc{{
 		name: "go",
 		cmd: exec.Command("go", "tool", "air",
-			"-build.cmd", "go build -o ./tmp/app .",
+			"-build.cmd", "go build -ldflags="+devLdflags+" -o ./tmp/app .",
 			"-build.entrypoint", "./tmp/app",
-			"-build.args_bin", "dev",
+			"-build.args_bin", "serve",
 			"-build.include_ext", "go,sql",
 			"-build.exclude_dir", "assets,tmp,vendor,testdata,node_modules,web,storage,bin,tests",
 			"-build.send_interrupt", "true",
