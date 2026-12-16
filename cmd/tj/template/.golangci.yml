@@ -13,9 +13,6 @@ linters:
       case:
         rules:
           json: camel
-    staticcheck:
-      dot-import-whitelist:
-        - github.com/oldani/tj/api
   exclusions:
     presets:
       - std-error-handling

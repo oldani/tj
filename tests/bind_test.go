@@ -20,7 +20,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 )
 
 type failBody struct {
@@ -32,11 +32,11 @@ func ptr[T any](v T) *T { return &v }
 
 func bindRequest(t *testing.T, ctype string, body []byte, in any) *httptest.ResponseRecorder {
 	t.Helper()
-	b := serveHandler(t, http.MethodPost, "/bind", func(c *gin.Context) Response {
-		if res := Bind(c, in); res != nil {
+	b := serveHandler(t, http.MethodPost, "/bind", func(c *gin.Context) api.Response {
+		if res := api.Bind(c, in); res != nil {
 			return res
 		}
-		return OK(nil)
+		return api.OK(nil)
 	})
 	return b.do(t.Context(), http.MethodPost, "/bind?firstName=query", ctype, body)
 }
@@ -448,7 +448,7 @@ type compatInput struct {
 	PtrPtr **string               `json:"ptrPtr"`
 	ID     uuid.UUID              `json:"id"`
 	At     time.Time              `json:"at"`
-	Opt    Optional[int]          `json:"opt"`
+	Opt    api.Optional[int]      `json:"opt"`
 	Items  []compatItem           `json:"items"`
 	Fixed  [2]compatItem          `json:"fixed"`
 	Map    map[string][]int       `json:"map"`
@@ -591,7 +591,7 @@ type booking struct {
 	calls  int
 }
 
-func (b *booking) Validate(c *gin.Context, errs Errors) error {
+func (b *booking) Validate(c *gin.Context, errs api.Errors) error {
 	b.calls++
 	switch b.Target {
 	case "boom":
@@ -600,7 +600,7 @@ func (b *booking) Validate(c *gin.Context, errs Errors) error {
 		return pgx.ErrNoRows
 	case "invited":
 		errs.Add("kind", "Pick another kind.")
-		return fmt.Errorf("checking invites: %w", Errors{"target": {"That target is already invited."}})
+		return fmt.Errorf("checking invites: %w", api.Errors{"target": {"That target is already invited."}})
 	}
 	if b.Kind == "http" && b.Target[0] != 'h' {
 		errs.Add("target", "The target must be a URL for HTTP monitors.")

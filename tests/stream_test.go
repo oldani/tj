@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/oldani/tj"
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/middleware"
 	"github.com/oldani/tj/tjtest"
 )
@@ -25,17 +25,17 @@ var errFeedBroken = errors.New("feed broke")
 
 func TestStreamFraming(t *testing.T) {
 	var badName, badID error
-	b := serveHandler(t, http.MethodGet, "/feed", func(*gin.Context) Response {
-		return Stream(func(s *EventStream) error {
-			badName = s.Send(Event{Name: "order\nevent: spoofed"})
-			badID = s.Send(Event{ID: "1\r2"})
-			if err := s.Send(Event{ID: "7", Name: "order", Data: map[string]any{"id": 7}, Retry: 1500 * time.Millisecond}); err != nil {
+	b := serveHandler(t, http.MethodGet, "/feed", func(*gin.Context) api.Response {
+		return api.Stream(func(s *api.EventStream) error {
+			badName = s.Send(api.Event{Name: "order\nevent: spoofed"})
+			badID = s.Send(api.Event{ID: "1\r2"})
+			if err := s.Send(api.Event{ID: "7", Name: "order", Data: map[string]any{"id": 7}, Retry: 1500 * time.Millisecond}); err != nil {
 				return err
 			}
-			if err := s.Send(Event{Data: jsontext.Value("{\n  \"note\": \"a\\nb\"\n}")}); err != nil {
+			if err := s.Send(api.Event{Data: jsontext.Value("{\n  \"note\": \"a\\nb\"\n}")}); err != nil {
 				return err
 			}
-			return s.Send(Event{Data: []string(nil)})
+			return s.Send(api.Event{Data: []string(nil)})
 		})
 	})
 	w := b.get("/feed")
@@ -56,11 +56,11 @@ func TestStreamFraming(t *testing.T) {
 }
 
 func TestStreamCleansUpAfterPanic(t *testing.T) {
-	var stream *EventStream
-	b := serveBare(t, func(_ context.Context, r *Router) {
+	var stream *api.EventStream
+	b := serveBare(t, func(_ context.Context, r *api.Router) {
 		r.Use(middleware.Recover)
-		r.GET("/feed", func(*gin.Context) Response {
-			return Stream(func(s *EventStream) error {
+		r.GET("/feed", func(*gin.Context) api.Response {
+			return api.Stream(func(s *api.EventStream) error {
 				stream = s
 				panic("feed exploded")
 			})
@@ -76,11 +76,11 @@ func TestStreamCleansUpAfterPanic(t *testing.T) {
 }
 
 func TestStreamHeartbeatsBetweenEvents(t *testing.T) {
-	b := serveBareWith(t, func(s *tj.Settings) { s.StreamHeartbeat = time.Microsecond }, func(_ context.Context, r *Router) {
-		r.GET("/feed", func(*gin.Context) Response {
-			return Stream(func(s *EventStream) error {
+	b := serveBareWith(t, func(s *tj.Settings) { s.StreamHeartbeat = time.Microsecond }, func(_ context.Context, r *api.Router) {
+		r.GET("/feed", func(*gin.Context) api.Response {
+			return api.Stream(func(s *api.EventStream) error {
 				for i := range 20 {
-					if err := s.Send(Event{Data: i}); err != nil {
+					if err := s.Send(api.Event{Data: i}); err != nil {
 						return err
 					}
 					time.Sleep(100 * time.Microsecond)
@@ -118,11 +118,11 @@ func (w *brokenFlush) FlushError() error {
 func TestStreamStopsWhenFlushFails(t *testing.T) {
 	var called bool
 	var sendErr error
-	var stream *EventStream
-	b := serveHandler(t, http.MethodGet, "/feed", func(*gin.Context) Response {
-		return Stream(func(s *EventStream) error {
+	var stream *api.EventStream
+	b := serveHandler(t, http.MethodGet, "/feed", func(*gin.Context) api.Response {
+		return api.Stream(func(s *api.EventStream) error {
 			called, stream = true, s
-			sendErr = s.Send(Event{Name: "tick"})
+			sendErr = s.Send(api.Event{Name: "tick"})
 			return sendErr
 		})
 	})
@@ -196,10 +196,10 @@ func TestStreamHeartbeatsAndEndsOnShutdown(t *testing.T) {
 		s.StreamHeartbeat = 30 * time.Millisecond
 		s.ShutdownTimeout = 10 * time.Second
 		return s
-	}).Routes(func(_ context.Context, r *Router) {
-		r.GET("/feed", func(*gin.Context) Response {
-			return Stream(func(s *EventStream) error {
-				if err := s.Send(Event{Name: "ready"}); err != nil {
+	}).Routes(func(_ context.Context, r *api.Router) {
+		r.GET("/feed", func(*gin.Context) api.Response {
+			return api.Stream(func(s *api.EventStream) error {
+				if err := s.Send(api.Event{Name: "ready"}); err != nil {
 					return err
 				}
 				<-s.Done()

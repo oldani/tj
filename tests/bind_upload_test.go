@@ -10,7 +10,7 @@ import (
 	"reflect"
 	"testing"
 
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 )
 
 var pngBytes, _ = base64.StdEncoding.DecodeString(
@@ -54,10 +54,10 @@ func bindMultipart(t *testing.T, body []byte, ctype string, in any) (int, failBo
 }
 
 type avatarForm struct {
-	Name   string    `json:"name"`
-	Avatar *Upload   `json:"avatar" binding:"required,image,maxsize=1KB"`
-	Resume *Upload   `json:"resume" binding:"omitempty,mimes=pdf"`
-	Photos []*Upload `json:"photos" binding:"max=2,dive,mimes=png jpeg"`
+	Name   string        `json:"name"`
+	Avatar *api.Upload   `json:"avatar" binding:"required,image,maxsize=1KB"`
+	Resume *api.Upload   `json:"resume" binding:"omitempty,mimes=pdf"`
+	Photos []*api.Upload `json:"photos" binding:"max=2,dive,mimes=png jpeg"`
 }
 
 func TestBindUploads(t *testing.T) {
@@ -140,10 +140,10 @@ func TestUploadCannotComeFromJSON(t *testing.T) {
 
 func TestUploadSizeUnits(t *testing.T) {
 	type sized struct {
-		Bytes *Upload `json:"bytes" binding:"omitempty,maxsize=10B"`
-		Kilo  *Upload `json:"kilo"  binding:"omitempty,maxsize=1.5kb"`
-		Mega  *Upload `json:"mega"  binding:"omitempty,maxsize=2MB"`
-		Min   *Upload `json:"min"   binding:"omitempty,minsize=1KB"`
+		Bytes *api.Upload `json:"bytes" binding:"omitempty,maxsize=10B"`
+		Kilo  *api.Upload `json:"kilo"  binding:"omitempty,maxsize=1.5kb"`
+		Mega  *api.Upload `json:"mega"  binding:"omitempty,maxsize=2MB"`
+		Min   *api.Upload `json:"min"   binding:"omitempty,minsize=1KB"`
 	}
 	for _, tc := range []struct {
 		field string
@@ -174,7 +174,7 @@ func TestUploadSizeUnits(t *testing.T) {
 
 func TestUploadSizeWithoutUnitPanics(t *testing.T) {
 	var in struct {
-		File *Upload `json:"file" binding:"maxsize=2"`
+		File *api.Upload `json:"file" binding:"maxsize=2"`
 	}
 	body, ctype := multipartBody(t, nil, formPart{"file", "f.bin", []byte("x")})
 	mustPanic(t, "maxsize=2", func() { bindRequest(t, ctype, body, &in) })

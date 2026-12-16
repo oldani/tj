@@ -48,37 +48,38 @@ api serve --addr 127.0.0.1:8080
 admin serve --addr 127.0.0.1:8081
 ```
 
-## Handlers — `tj/api` (dot-imported)
+## Handlers — `tj/api`
 
 ```go
 type CreatePost struct {
 	Title string `json:"title" binding:"required,max=120"`
 }
 
-func Create(c *gin.Context) Response {
+func Create(c *gin.Context) api.Response {
 	var in CreatePost
-	if res := Bind(c, &in); res != nil {
+	if res := api.Bind(c, &in); res != nil {
 		return res // 400/413/422 with Laravel-style messages keyed by JSON path
 	}
 	post, err := db.CreatePost(c, auth.UserID(c), in.Title)
 	if err != nil {
-		return Error(err) // ErrNoRows → 404, unique violation → 409, else logged 500
+		return api.Error(err) // ErrNoRows → 404, unique violation → 409, else logged 500
 	}
-	return Created(post)
+	return api.Created(post)
 }
 ```
 
-Responses: `OK`, `Created`, `NoContent`, `Fail(Errors)`, `Abort(status, msg...)`,
-`Error(err)`, `File(key)`, `Download(key, name)`, `Redirect(status, url)` (3xx
+Responses: `api.OK`, `api.Created`, `api.NoContent`, `api.Fail(api.Errors)`,
+`api.Abort(status, msg...)`, `api.Error(err)`, `api.File(key)`,
+`api.Download(key, name)`, `api.Redirect(status, url)` (3xx
 only; never redirect to a URL from the request unchecked), or `nil` when the handler wrote
 the response itself. Bodies are encoded with `encoding/json/v2` (nil slices → `[]`).
-`ParamUUID(c, "id")` parses a route parameter and answers 404 when it isn't a
+`api.ParamUUID(c, "id")` parses a route parameter and answers 404 when it isn't a
 UUID. `tj.Log(c)` is the app's logger (tagged with the job inside a job); on a
 context tj didn't build it falls back to `slog.Default()`.
 
 ## Errors
 
-Handlers turn errors into responses with `Error(err)`; code below them returns a
+Handlers turn errors into responses with `api.Error(err)`; code below them returns a
 plain `error`. The status comes from the first error in the chain with a
 `StatusCode() int` method, so wrapping context with `fmt.Errorf("…: %w", err)`
 keeps it. Without one, `pgx.ErrNoRows`/`storage.ErrNotFound` are 404, unique
@@ -144,7 +145,7 @@ adds, or an `Errors` it returns, give a 422 (400 from `BindQuery`); any other
 returned error goes through `Error`:
 
 ```go
-func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
+func (in *CreateOrder) Validate(c *gin.Context, errs api.Errors) error {
 	stock, err := db.ProductStock(c, in.ProductID)
 	if err != nil {
 		return err // ErrNoRows → 404, else logged 500
@@ -157,7 +158,7 @@ func (in *CreateOrder) Validate(c *gin.Context, errs Errors) error {
 ```
 
 For PATCH bodies that send only what changed, declare fields as
-`Optional[T]`. A field the request leaves out has `Set == false` and skips all
+`api.Optional[T]`. A field the request leaves out has `Set == false` and skips all
 of its rules, `required` included; a field it sends is `Set` and checked as
 usual, so `required` means "not empty, if sent". `null` on a field whose `T`
 can't hold it (`Optional[int]`) fails as required; use `Optional[*T]` when
@@ -165,8 +166,8 @@ can't hold it (`Optional[int]`) fails as required; use `Optional[*T]` when
 
 ```go
 type EditProfile struct {
-	Name Optional[string]  `json:"name" binding:"required,max=255"`
-	Bio  Optional[*string] `json:"bio"  binding:"omitempty,max=1000"`
+	Name api.Optional[string]  `json:"name" binding:"required,max=255"`
+	Bio  api.Optional[*string] `json:"bio"  binding:"omitempty,max=1000"`
 }
 
 if name, ok := in.Name.Get(); ok {
@@ -192,7 +193,7 @@ type Filters struct {
 }
 
 f := Filters{Page: 1}
-if res := BindQuery(c, &f); res != nil {
+if res := api.BindQuery(c, &f); res != nil {
 	return res
 }
 ```
@@ -203,9 +204,9 @@ Declare files on the input struct and bind a multipart body with `Bind`:
 
 ```go
 type UpdateProfile struct {
-	Avatar *Upload   `json:"avatar" binding:"required,image,maxsize=2MB"`
-	Resume *Upload   `json:"resume" binding:"omitempty,mimes=pdf"`
-	Photos []*Upload `json:"photos" binding:"max=5,dive,image,maxsize=5MB"`
+	Avatar *api.Upload   `json:"avatar" binding:"required,image,maxsize=2MB"`
+	Resume *api.Upload   `json:"resume" binding:"omitempty,mimes=pdf"`
+	Photos []*api.Upload `json:"photos" binding:"max=5,dive,image,maxsize=5MB"`
 }
 
 key, err := in.Avatar.Store(c, "avatars") // "avatars/<uuidv7>.png"
@@ -231,15 +232,15 @@ Check everything that can fail with a status before you return it; once the
 stream starts, the status is 200:
 
 ```go
-func Feed(c *gin.Context) Response {
-	id, res := ParamUUID(c, "id")
+func Feed(c *gin.Context) api.Response {
+	id, res := api.ParamUUID(c, "id")
 	if res != nil {
 		return res
 	}
 	if _, err := db.FindOrder(c, id); err != nil {
-		return Error(err) // 404 before the stream starts
+		return api.Error(err) // 404 before the stream starts
 	}
-	return Stream(func(s *EventStream) error {
+	return api.Stream(func(s *api.EventStream) error {
 		changed, err := pg.Listen[string](s, "order:"+id.String())
 		if err != nil {
 			return err
@@ -250,7 +251,7 @@ func Feed(c *gin.Context) Response {
 			if err != nil {
 				return err
 			}
-			if err := s.Send(Event{ID: order.Version, Name: "order", Data: order}); err != nil {
+			if err := s.Send(api.Event{ID: order.Version, Name: "order", Data: order}); err != nil {
 				return err // the client is gone
 			}
 			if _, ok := <-changed.C; !ok {

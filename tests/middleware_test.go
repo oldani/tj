@@ -9,14 +9,14 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 	"github.com/oldani/tj/middleware"
 )
 
 func TestTrustedHosts(t *testing.T) {
-	b := serveBare(t, func(_ context.Context, r *Router) {
+	b := serveBare(t, func(_ context.Context, r *api.Router) {
 		r.Use(middleware.TrustedHosts([]string{"example.com", ".example.org", "::1"}))
-		r.GET("/ping", func(*gin.Context) Response { return NoContent() })
+		r.GET("/ping", func(*gin.Context) api.Response { return api.NoContent() })
 	})
 	for host, allowed := range map[string]bool{
 		"example.com":      true,
@@ -38,9 +38,9 @@ func TestTrustedHosts(t *testing.T) {
 		}
 	}
 
-	open := serveBare(t, func(_ context.Context, r *Router) {
+	open := serveBare(t, func(_ context.Context, r *api.Router) {
 		r.Use(middleware.TrustedHosts(nil))
-		r.GET("/ping", func(*gin.Context) Response { return NoContent() })
+		r.GET("/ping", func(*gin.Context) api.Response { return api.NoContent() })
 	})
 	if w := open.get("/ping", "Host", "evil.com"); w.Code != http.StatusNoContent {
 		t.Errorf("nil allowlist rejected a host: %d", w.Code)
@@ -49,16 +49,16 @@ func TestTrustedHosts(t *testing.T) {
 
 func TestWrappedMiddlewareStopsTheChain(t *testing.T) {
 	ran := false
-	b := serveBare(t, func(_ context.Context, r *Router) {
-		r.Use(Wrap(func(c *gin.Context) Response {
+	b := serveBare(t, func(_ context.Context, r *api.Router) {
+		r.Use(api.Wrap(func(c *gin.Context) api.Response {
 			if c.Query("deny") != "" {
-				return Abort(http.StatusForbidden)
+				return api.Abort(http.StatusForbidden)
 			}
 			return nil
 		}))
-		r.GET("/ping", func(*gin.Context) Response {
+		r.GET("/ping", func(*gin.Context) api.Response {
 			ran = true
-			return NoContent()
+			return api.NoContent()
 		})
 	})
 	if w := b.get("/ping?deny=1"); w.Code != http.StatusForbidden || w.Body.String() != `{"message":"Forbidden"}` || ran {
@@ -70,9 +70,9 @@ func TestWrappedMiddlewareStopsTheChain(t *testing.T) {
 }
 
 func TestRequestIDJoinsLogs(t *testing.T) {
-	b := serveBare(t, func(_ context.Context, r *Router) {
+	b := serveBare(t, func(_ context.Context, r *api.Router) {
 		r.Use(middleware.RequestID, middleware.AccessLog)
-		r.GET("/items/:id", func(*gin.Context) Response { return Error(errors.New("db down")) })
+		r.GET("/items/:id", func(*gin.Context) api.Response { return api.Error(errors.New("db down")) })
 	})
 
 	w := b.get("/items/7", "X-Request-ID", "abc-123\n<script>")
@@ -98,9 +98,9 @@ func TestRequestIDJoinsLogs(t *testing.T) {
 
 func TestSecurityHeadersHSTS(t *testing.T) {
 	for hsts, want := range map[bool]string{true: "max-age=63072000; includeSubDomains", false: ""} {
-		b := serveBare(t, func(_ context.Context, r *Router) {
+		b := serveBare(t, func(_ context.Context, r *api.Router) {
 			r.Use(middleware.SecurityHeaders("", hsts))
-			r.GET("/ping", func(*gin.Context) Response { return NoContent() })
+			r.GET("/ping", func(*gin.Context) api.Response { return api.NoContent() })
 		})
 		if got := b.get("/ping").Header().Get("Strict-Transport-Security"); got != want {
 			t.Errorf("hsts=%v: Strict-Transport-Security = %q, want %q", hsts, got, want)

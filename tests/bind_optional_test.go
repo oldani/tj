@@ -11,7 +11,7 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
 
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 )
 
 type optAddress struct {
@@ -19,12 +19,12 @@ type optAddress struct {
 }
 
 type editProfile struct {
-	Name     Optional[string]     `json:"name"     binding:"required,max=5" transform:"lower"`
-	Bio      Optional[*string]    `json:"bio"      binding:"omitempty,max=10"`
-	Quantity Optional[int]        `json:"quantity" binding:"min=1" label:"amount"`
-	Owner    Optional[uuid.UUID]  `json:"owner"`
-	Address  Optional[optAddress] `json:"address"`
-	Tags     Optional[[]string]   `json:"tags"     binding:"max=2"`
+	Name     api.Optional[string]     `json:"name"     binding:"required,max=5" transform:"lower"`
+	Bio      api.Optional[*string]    `json:"bio"      binding:"omitempty,max=10"`
+	Quantity api.Optional[int]        `json:"quantity" binding:"min=1" label:"amount"`
+	Owner    api.Optional[uuid.UUID]  `json:"owner"`
+	Address  api.Optional[optAddress] `json:"address"`
+	Tags     api.Optional[[]string]   `json:"tags"     binding:"max=2"`
 }
 
 func TestOptionalJSON(t *testing.T) {
@@ -88,8 +88,8 @@ func TestOptionalJSON(t *testing.T) {
 func TestOptionalForm(t *testing.T) {
 	var in editProfile
 	code, body := bindForm(t, url.Values{"name": {"Ada"}, "bio": {""}, "address[city]": {"Rome"}}, &in)
-	if code != http.StatusOK || in.Name != Some("ada") || !in.Bio.Set || in.Bio.Value != nil ||
-		in.Quantity.Set || in.Address != Some(optAddress{City: "Rome"}) || in.Owner.Set {
+	if code != http.StatusOK || in.Name != api.Some("ada") || !in.Bio.Set || in.Bio.Value != nil ||
+		in.Quantity.Set || in.Address != api.Some(optAddress{City: "Rome"}) || in.Owner.Set {
 		t.Fatalf("%d %v %+v", code, body.Errors, in)
 	}
 
@@ -102,10 +102,10 @@ func TestOptionalForm(t *testing.T) {
 
 func TestOptionalMarshal(t *testing.T) {
 	type out struct {
-		Name Optional[string]  `json:"name,omitzero"`
-		Bio  Optional[*string] `json:"bio,omitzero"`
+		Name api.Optional[string]  `json:"name,omitzero"`
+		Bio  api.Optional[*string] `json:"bio,omitzero"`
 	}
-	data, err := json.Marshal(out{Name: Some("Ada"), Bio: Some[*string](nil)})
+	data, err := json.Marshal(out{Name: api.Some("Ada"), Bio: api.Some[*string](nil)})
 	if err != nil || string(data) != `{"name":"Ada","bio":null}` {
 		t.Fatalf("%s %v", data, err)
 	}
@@ -118,19 +118,19 @@ func TestOptionalMarshal(t *testing.T) {
 var countedCalls atomic.Int32
 
 type optionalBase struct {
-	Nick Optional[string] `json:"nick" binding:"required"`
+	Nick api.Optional[string] `json:"nick" binding:"required"`
 }
 
 type countedInput struct {
 	optionalBase
-	Name  Optional[string] `json:"name"  binding:"counted"`
+	Name  api.Optional[string] `json:"name"  binding:"counted"`
 	Items []struct {
-		Note Optional[string] `json:"note" binding:"counted"`
+		Note api.Optional[string] `json:"note" binding:"counted"`
 	} `json:"items" binding:"dive"`
 }
 
 func TestOmittedOptionalSkipsRules(t *testing.T) {
-	if err := RegisterRule("counted", func(validator.FieldLevel) bool { countedCalls.Add(1); return true }, "x"); err != nil {
+	if err := api.RegisterRule("counted", func(validator.FieldLevel) bool { countedCalls.Add(1); return true }, "x"); err != nil {
 		t.Fatal(err)
 	}
 	countedCalls.Store(0)
@@ -166,22 +166,22 @@ type staleAddress struct {
 }
 
 type staleProfile struct {
-	Bio      Optional[*string]      `json:"bio"`
-	Quantity Optional[*int]         `json:"quantity"`
-	Address  Optional[staleAddress] `json:"address"`
-	Tags     Optional[[]string]     `json:"tags"`
+	Bio      api.Optional[*string]      `json:"bio"`
+	Quantity api.Optional[*int]         `json:"quantity"`
+	Address  api.Optional[staleAddress] `json:"address"`
+	Tags     api.Optional[[]string]     `json:"tags"`
 }
 
 func TestOptionalPresenceClearsPreviousValue(t *testing.T) {
 	old := "old"
-	in := staleProfile{Bio: Some(&old), Quantity: Some(ptr(5)), Address: Some(staleAddress{City: "Rome"})}
+	in := staleProfile{Bio: api.Some(&old), Quantity: api.Some(ptr(5)), Address: api.Some(staleAddress{City: "Rome"})}
 	code, body := bindForm(t, url.Values{"bio": {""}, "quantity": {""}, "address[zip]": {"x"}}, &in)
 	if code != http.StatusOK || !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.Set || in.Quantity.Value != nil ||
-		in.Address != Some(staleAddress{Zip: "x"}) {
+		in.Address != api.Some(staleAddress{Zip: "x"}) {
 		t.Fatalf("form kept stale values: %d %v %+v", code, body.Errors, in)
 	}
 
-	in = staleProfile{Bio: Some(&old), Quantity: Some(ptr(5)), Tags: Some([]string{"a"})}
+	in = staleProfile{Bio: api.Some(&old), Quantity: api.Some(ptr(5)), Tags: api.Some([]string{"a"})}
 	code, body = bindJSON(t, `{"bio":null,"quantity":null,"tags":["b"]}`, &in)
 	if code != http.StatusOK || !in.Bio.Set || in.Bio.Value != nil || !in.Quantity.Set || in.Quantity.Value != nil ||
 		!reflect.DeepEqual(in.Tags.Value, []string{"b"}) {

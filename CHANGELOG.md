@@ -21,6 +21,16 @@ after it. To update, apply every section newer than the version in your
 (or an alias) could never run through `tj`. `Commands(...)` now panics at
 startup for them; rename the command.
 
+### Optional: import `tj/api` by name instead of dot-importing it
+
+The template's handlers now write `api.OK`, `api.Bind`, `api.Error` and so on.
+A dot import puts every name `api` exports into your `handlers` package, so a
+handler named `Download`, `Upload`, `File` or `Stream` didn't compile, and a
+name added to `api` later could break your build. To switch, change
+`. "github.com/oldani/tj/api"` to `"github.com/oldani/tj/api"`, prefix the
+calls and types with `api.`, and remove the `dot-import-whitelist` block from
+`.golangci.yml`. Apps that keep the dot import still work.
+
 ### Note: `tj --help` lists the app's commands
 
 In a project whose `go.mod` requires tj, `tj` and `tj --help` print tj's

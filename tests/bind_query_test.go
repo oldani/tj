@@ -10,16 +10,16 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	. "github.com/oldani/tj/api"
+	"github.com/oldani/tj/api"
 )
 
 func bindQuery(t *testing.T, query string, in any) *httptest.ResponseRecorder {
 	t.Helper()
-	b := serveHandler(t, http.MethodPost, "/search", func(c *gin.Context) Response {
-		if res := BindQuery(c, in); res != nil {
+	b := serveHandler(t, http.MethodPost, "/search", func(c *gin.Context) api.Response {
+		if res := api.BindQuery(c, in); res != nil {
 			return res
 		}
-		return OK(nil)
+		return api.OK(nil)
 	})
 	return b.do(t.Context(), http.MethodPost, "/search?"+query, "application/x-www-form-urlencoded", []byte("q=body"))
 }
