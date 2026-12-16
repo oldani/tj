@@ -78,6 +78,15 @@ func TestE2E(t *testing.T) {
 			if got := lastLine(runIn(t, dir, nil, bin, "mode")); got != "dev" {
 				t.Fatalf("tj mode = %q, want dev", got)
 			}
+			help := runIn(t, dir, nil, bin, "--help")
+			for _, want := range []string{"tj new <module>", tc.name + " commands", "\n  migrate ", "\n  mode ", "users:set-password <email>"} {
+				if !strings.Contains(help, want) {
+					t.Errorf("tj --help is missing %q:\n%s", want, help)
+				}
+			}
+			if help := runIn(t, dir, nil, bin, "help", "migrate"); !strings.Contains(help, "Apply all pending migrations") {
+				t.Errorf("tj help migrate:\n%s", help)
+			}
 			runIn(t, dir, nil, bin, "build")
 			if out := runIn(t, dir, nil, filepath.Join(dir, "bin", "hello")); out != "hello" {
 				t.Fatalf("bin/hello = %q", out)

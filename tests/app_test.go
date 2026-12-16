@@ -266,6 +266,8 @@ func TestCommandNamesAreUnique(t *testing.T) {
 		"twice":         {{Name: "a:b"}, {Name: "a:b"}},
 		"alias":         {{Name: "a:b", Aliases: []string{"ab"}}, {Name: "ab"}},
 		"builtin alias": {{Name: "a:b", Aliases: []string{"serve"}}},
+		"tj CLI":        {{Name: "build"}},
+		"tj CLI alias":  {{Name: "a:b", Aliases: []string{"dev"}}},
 	} {
 		mustPanic(t, name, func() { bareApp(t).Commands(cmds...) })
 	}
@@ -295,6 +297,31 @@ func TestJobNamesAreUnique(t *testing.T) {
 	bareApp(t).Jobs(welcome, welcome, *welcome).
 		Schedule(welcome.Every(time.Hour, struct{}{}), welcome.Cron("@daily", struct{}{})).
 		Schedule(report.Every(time.Hour, args), report.Every(time.Hour, map[string]int{"a": 2}))
+}
+
+func TestHelpListsCommands(t *testing.T) {
+	app := bareApp(t).Commands(
+		&cli.Command{Name: "users:set-password", Usage: "Set a user's password", ArgsUsage: "<email>"},
+		&cli.Command{Name: "report", Usage: "Print a report"},
+	)
+	code, out, errOut, _ := runApp(t, app, t.Context(), "--help")
+	if code != 0 || errOut != "" {
+		t.Fatalf("exit %d, stderr %q", code, errOut)
+	}
+	for _, want := range []string{
+		"commands (serve runs when none is given):\n  serve ",
+		"\n  migrate ",
+		"\n  queue ",
+		"\n  report   Print a report\n",
+		"\n\n  users:\n    users:set-password <email>  Set a user's password\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("help is missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "help") || strings.Contains(out, "GLOBAL OPTIONS") {
+		t.Errorf("help lists urfave's own help:\n%s", out)
+	}
 }
 
 func TestCommandsGroupedByPrefix(t *testing.T) {

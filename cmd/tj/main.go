@@ -6,6 +6,9 @@ import (
 	"os"
 	"os/exec"
 	"runtime/debug"
+	"slices"
+
+	"golang.org/x/mod/modfile"
 )
 
 const usage = `tj — Go APIs with Gin, pgx and Postgres, plus an optional Solid frontend.
@@ -19,7 +22,7 @@ Usage:
   tj fmt                         Format Go (gofumpt) and TypeScript (oxfmt)
   tj version                     Print tj's version
   tj <command> [args]            Run an app command in dev mode: go run . <command> [args]
-                                 (migrate up|down|status|create, users:set-password, …)
+  tj help <command>              Show an app command's arguments and flags
 `
 
 func main() {
@@ -35,13 +38,19 @@ func main() {
 
 func run(args []string) error {
 	if len(args) == 0 {
-		fmt.Print(usage)
+		printHelp()
 		return nil
 	}
 	switch args[0] {
-	case "-h", "--help", "help":
-		fmt.Print(usage)
+	case "-h", "--help":
+		printHelp()
 		return nil
+	case "help":
+		if len(args) == 1 {
+			printHelp()
+			return nil
+		}
+		return forward(append(args[1:], "--help"))
 	case "new":
 		return cmdNew(args[1:])
 	case "dev":
@@ -63,6 +72,32 @@ func run(args []string) error {
 		}
 	}
 	return forward(args)
+}
+
+func printHelp() {
+	fmt.Print(usage)
+	if !isApp() {
+		return
+	}
+	fmt.Println()
+	out, err := exec.Command("go", "run", "-ldflags="+devLdflags, ".", "--help").Output()
+	if err != nil {
+		fmt.Println("App commands unavailable: go run . --help failed (run it to see why)")
+		return
+	}
+	os.Stdout.Write(out)
+}
+
+func isApp() bool {
+	data, err := os.ReadFile("go.mod")
+	if err != nil {
+		return false
+	}
+	f, err := modfile.ParseLax("go.mod", data, nil)
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(f.Require, func(r *modfile.Require) bool { return r.Mod.Path == "github.com/oldani/tj" })
 }
 
 func cliVersion() string {

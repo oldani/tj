@@ -15,6 +15,19 @@ after it. To update, apply every section newer than the version in your
 
 ## Unreleased
 
+### Required: rename commands named `new`, `dev`, `build`, `lint` or `fmt`
+
+`tj` runs its own command for these names, so an app command with one of them
+(or an alias) could never run through `tj`. `Commands(...)` now panics at
+startup for them; rename the command.
+
+### Note: `tj --help` lists the app's commands
+
+In a project whose `go.mod` requires tj, `tj` and `tj --help` print tj's
+commands and then the app's, from `go run . --help`. `tj help <command>` shows
+a command's arguments and flags. The binary's own `--help` lists its commands
+the same way.
+
 ### Note: commands run through `tj` boot in dev mode
 
 `tj migrate up`, `tj queue work`, `tj serve` and your own commands run through

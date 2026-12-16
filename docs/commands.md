@@ -34,8 +34,10 @@ func Prune() *cli.Command {
   none), not logged. An error wrapping `context.Canceled` after Ctrl-C or
   SIGTERM → 130, silently.
 - **Names:** `posts:prune` is listed under `posts` in `--help` (set
-  `Category` to override). A name or alias already taken (`serve`,
-  `migrate`, `queue`, `version`, `help`, or another command) panics at startup.
+  `Category` to override); `tj --help` lists the same commands below tj's
+  own. A name or alias already taken (`serve`, `migrate`, `queue`,
+  `version`, `help`, or another command) panics at startup, and so do
+  `new`, `dev`, `build`, `lint` and `fmt`, which `tj` runs itself.
   An unknown command is a usage error, not `serve`.
 - **Signals:** Ctrl-C/SIGTERM cancel the action's context, so a query in
   flight fails; a second Ctrl-C kills the process. To finish the current

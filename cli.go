@@ -69,6 +69,8 @@ func exitCode(ctx context.Context, err error, stderr io.Writer) int {
 	}
 }
 
+var cliCommands = []string{"new", "dev", "build", "lint", "fmt"}
+
 type opener func(ctx context.Context, full bool) (*Instance, func(), error)
 
 func (a *App) open(ctx context.Context, full bool) (*Instance, func(), error) {
@@ -139,17 +141,25 @@ func (a *App) command(open opener) *cli.Command {
 		cmds = append(cmds, clone)
 	}
 	root := &cli.Command{
-		Name:           a.name,
-		Usage:          a.name + " server and commands",
-		DefaultCommand: "serve",
-		Commands:       cmds,
-		Writer:         os.Stdout,
-		ErrWriter:      os.Stderr,
-		ExitErrHandler: func(context.Context, *cli.Command, error) {},
+		Name:                          a.name,
+		Usage:                         a.name + " server and commands",
+		CustomRootCommandHelpTemplate: rootHelp,
+		DefaultCommand:                "serve",
+		Commands:                      cmds,
+		Writer:                        os.Stdout,
+		ErrWriter:                     os.Stderr,
+		ExitErrHandler:                func(context.Context, *cli.Command, error) {},
 	}
 	wrapCommands(root)
 	return root
 }
+
+const rootHelp = `{{.Name}} commands (serve runs when none is given):{{range .VisibleCategories}}{{if .Name}}
+
+  {{.Name}}:{{range .VisibleCommands}}
+    {{join .Names ", "}}{{if .ArgsUsage}} {{.ArgsUsage}}{{end}}{{"\t"}}{{.Usage}}{{end}}{{else}}{{range .VisibleCommands}}{{if ne .Name "help"}}
+  {{join .Names ", "}}{{if .ArgsUsage}} {{.ArgsUsage}}{{end}}{{"\t"}}{{.Usage}}{{end}}{{end}}{{end}}{{end}}
+`
 
 func wrapCommands(c *cli.Command) {
 	c.OnUsageError = func(_ context.Context, cmd *cli.Command, err error, _ bool) error {
@@ -261,6 +271,9 @@ func (a *App) checkNames(cmds []*cli.Command) {
 	}
 	for _, c := range slices.Concat(a.commands, cmds) {
 		for _, name := range append([]string{c.Name}, c.Aliases...) {
+			if slices.Contains(cliCommands, name) {
+				panic(fmt.Sprintf("tj: command %q is reserved by the tj CLI (tj %s runs its own command)", name, name))
+			}
 			if taken[name] {
 				panic(fmt.Sprintf("tj: command %q is defined twice (by name or alias)", name))
 			}

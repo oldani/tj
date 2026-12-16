@@ -25,6 +25,7 @@ open http://localhost:5173
 | `tj lint` | golangci-lint + nocomments (no Go comments except `//go:` and `//nolint:`) + oxlint + `tsc --noEmit` |
 | `tj fmt` | `golangci-lint fmt` (gofumpt) + oxfmt |
 | `tj <anything else>` | `go run . <anything else>` in dev mode — `tj migrate up`, `tj users:set-password <email>`, your commands |
+| `tj`, `tj --help` | tj's commands, then the app's (`go run . --help`) when `go.mod` requires tj; `tj help <command>` shows a command's arguments and flags |
 
 `tj` loads `.env` for `dev` and forwarded commands. The app binary never reads `.env`.
 
