@@ -13,7 +13,7 @@ after it. To update, apply every section newer than the version in your
 - **Optional**: new apps get this from the template, and existing apps can copy it.
 - **Note**: something changed in behavior; you don't have to do anything.
 
-## Unreleased
+## v0.3.0 (2026-12-16)
 
 ### Required: rename commands named `new`, `dev`, `build`, `lint` or `fmt`
 
